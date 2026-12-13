@@ -116,7 +116,41 @@ NW_smart-campus-iot/
 └── README.md
 ```
 
-위 구조는 설계안이며 아직 실제로 생성하지 않았다. 초기 구현에서는 불필요하게 파일을 세분화하지 않고 기능 규모에 따라 구조를 확장한다.
+위 구조는 설계안이다. 초기 구현에서는 불필요하게 파일을 세분화하지 않고 기능 규모에 따라 구조를 확장한다.
+
+현재 실제로 생성된 파일 (2026-11-26, Phase 1-1):
+
+- app/Dockerfile, app/requirements.txt, app/.dockerignore
+- app/main.py — FastAPI 앱, `/api/v1` prefix로 라우터 등록
+- app/routers/health.py — `GET /api/v1/health`
+- app/config.py — 환경 변수(MQTT 접속 정보, `MQTT_TOPIC_PREFIX`) 읽기 및 prefix 형식 검증
+- mosquitto/acl — acl.example에 실제 topic prefix(`inu/sc6a9`)를 반영한 제출용 ACL
+
+### 브로커 계정과 ACL
+
+| 계정 | 사용 주체 | 권한 (prefix = inu/sc6a9) |
+|---|---|---|
+| sim | 센서 시뮬레이터 | 측정값·status·ack 쓰기, vent cmd 읽기/쓰기 |
+| bridge | FastAPI 앱 | `<prefix>/#` 읽기, vent cmd 쓰기만 |
+| grader | 자동 채점기 | `<prefix>/#` 읽기만 |
+
+- prefix는 `"inu/s" + sha256(학번)[:4]`로 시뮬레이터가 계산한다 (sensor-sim/simulator/config.py). 채점 때도 바뀌지 않는다.
+- ACL 파일에만 prefix를 적고, 애플리케이션 코드에는 prefix·방 이름·기기 ID를 하드코딩하지 않는다.
+- 브라우저는 브로커 계정을 갖지 않으며 모든 요청은 FastAPI를 거친다.
+- ACL 거부 로그(`Denied PUBLISH`)는 mosquitto `log_type debug`에서만 출력되므로 debug를 켜고, compose `logging`(json-file, 10m × 3)으로 로그 크기를 제한한다.
+
+### Topic prefix 전달 구조
+
+```text
+grading.json student_id ──(채점기가 STUDENT_ID 주입)──> sim: topic_prefix auto → inu/s<sha256 4자리>
+compose app.environment.MQTT_TOPIC_PREFIX (기본값 inu/sc6a9) ──> app/config.py ──> 구독 토픽
+mosquitto/acl (inu/sc6a9) ──> bridge · grader 권한 범위
+```
+
+- 공식 키트 확인 결과: 채점기는 `.grader-override.yaml`로 sim 서비스만 평가자 이미지로 바꾸고 `STUDENT_ID`(grading.json 값)와 `GRADE_SALT`만 주입한다. app · mosquitto 설정은 그대로 사용되고, prefix는 바뀌지 않는다 (CONTRACT.md 서두, 안내서 3.2).
+- 앱은 prefix를 학번으로 계산하지 않고 환경 변수로만 받는다. prefix가 달라져야 하면 코드 수정 없이 `.env` 또는 compose 값과 ACL만 바꾼다.
+- 앱은 `<prefix>` 뒤의 `<room>/<type>/<device_id>[/status|ack]`를 수신 토픽에서 읽으므로 방 이름 · 기기 구성이 바뀌어도 코드 변경이 필요 없다.
+- prefix 형식이 `<앞칸>/<뒷칸>`이 아니면 기동은 유지하되 오류 로그를 남기고, 기동 로그에 사용 중인 prefix를 출력해 sim 로그와 대조할 수 있게 한다.
 
 ## 5. 주요 모듈
 
@@ -302,4 +336,20 @@ Smart Campus Control Center
 | 오류 상황 | 대응 방향 |
 |---|---|
 | 데이터 누락 | 누락을 임의 데이터로 보완하지 않음 |
-|
+| 중복 데이터 (dup) | `(device_id, seq)` 유일 제약으로 한 번만 저장, 중복은 경보·SSE에도 반영하지 않음 |
+| 순간 대량 수신 (burst) | MQTT 콜백은 큐에 넣기만 하고 저장은 별도 처리로 분리, imu는 SSE 전송을 줄여 화면 부하 방지 |
+| 잘못된 JSON / 필수 필드 누락 / 타입 오류 / 범위 초과 (malformed) | CONTRACT.md 4절 기준으로 저장 전에 폐기하고 개수만 집계, 저장·경보·SSE에 사용하지 않음 |
+| 센서 시각 불일치 (skew) | 모든 시간 판정은 서버 수신 시각(received_at) 기준, 기기 `ts`는 저장·표시용으로만 사용 |
+| 기기 연결 끊김 (drop) | retain + LWT로 오는 `…/status`의 `offline`을 즉시 반영, 다시 `online`이 오거나 데이터가 오면 복귀 |
+| 데이터만 중단 (silent) | 마지막 수신 시각 기준으로 30초(vent 90초) 초과 시 stale, door는 stale 판정 제외 |
+| MQTT 브로커 연결 끊김 | paho 자동 재접속, 구독은 `on_connect` 안에서 수행해 재접속 시 다시 구독 |
+| 경보 조건 반복 | 기기·유형별 구간(episode) 상태를 유지, 종료 후 60초 안에 재발하면 같은 구간으로 보고 경보를 새로 만들지 않음 |
+| 환기장치 ACK 누락 (no-ack) | 대기 시간 안에 ack가 없으면 vent 측정값의 `state`로 확인(`state_confirmed`), 확인 불가 시 `failed`, 응답은 15초 이내 |
+| 환기장치 ACK 지연 (slow-ack) | 재전송이 필요하면 같은 `cmd_id`로 보내 기기 측 중복 처리(duplicate)를 이용 |
+| 동일 제어 요청 반복 | `Idempotency-Key`별 응답을 10분간 보관, 재요청 시 같은 응답을 돌려주고 MQTT를 다시 발행하지 않음 |
+| 잘못된·누락된 인증 토큰 | 401 반환, 권한 부족은 403 |
+| SSE 연결 중단 | 클라이언트별 큐를 두고 연결 종료 시 정리, 느린 클라이언트가 전체 전송을 막지 않도록 처리, 브라우저는 EventSource 자동 재연결 |
+| Docker 서비스 재시작 | `restart: unless-stopped`, DB는 `appdata` 볼륨에 저장, 브로커 계정 파일은 시작 시 entrypoint.sh가 재생성 |
+| Fresh Clone 실행 | `.env` 없이 compose 기본값으로 기동, 필요한 설정 파일(mosquitto/acl 등)은 저장소에 포함 |
+
+구체적인 수치와 판정 기준은 CONTRACT.md를 따르며, 각 항목은 해당 기능을 구현하는 단계에서 실제 검증 후 결과를 AI_CODING_LOG.md에 기록한다. 현재(Phase 1-1) 구현된 항목은 없다.

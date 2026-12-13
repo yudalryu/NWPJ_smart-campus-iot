@@ -49,8 +49,8 @@ AI를 활용한 기능 구현, 오류 분석, 코드 개선 및 안정성 검증
 
 | ID | 테스트 항목 | 기대 결과 | 상태 |
 |---|---|---|---|
-| F01 | Docker Compose 실행 | 추가 수동 설정 없이 정상 기동 | 미실행 |
-| F02 | Health API | 공식 응답 형식 반환 | 미실행 |
+| F01 | Docker Compose 실행 | 추가 수동 설정 없이 정상 기동 | 부분 확인 (작업 폴더에서 기동 성공, Fresh Clone 미실행) |
+| F02 | Health API | 공식 응답 형식 반환 | 성공 (2026-11-26, LOG-001) |
 | F03 | MQTT 데이터 수신 | 센서 데이터 정상 수신 | 미실행 |
 | F04 | 데이터 저장 | 유효한 데이터 정상 저장 | 미실행 |
 | F05 | 기기 목록 조회 | 모든 대상 기기 조회 | 미실행 |
@@ -128,8 +128,8 @@ AI를 활용한 기능 구현, 오류 분석, 코드 개선 및 안정성 검증
 | C10 | 잘못된 인증 토큰 | 401 응답 | 미실행 |
 | C11 | Viewer 제어 요청 | 403 응답 | 미실행 |
 | C12 | Manager 제어 요청 | 정상 권한 처리 | 미실행 |
-| C13 | MQTT 익명 접속 | 접속 차단 | 미실행 |
-| C14 | MQTT 권한 위반 | ACL 정책에 따른 차단 | 미실행 |
+| C13 | MQTT 익명 접속 | 접속 차단 | 성공 (not authorised, LOG-001) |
+| C14 | MQTT 권한 위반 | ACL 정책에 따른 차단 | 성공 (bridge 발행 미전달 LOG-001, Denied PUBLISH 로그 출력 LOG-002) |
 
 ### 3.6 시스템 안정성 및 복구 테스트
 
@@ -218,11 +218,147 @@ AI를 활용한 기능 구현, 오류 분석, 코드 개선 및 안정성 검증
 - 추가 확인 사항:
 - 후속 작업:
 
+### LOG-001. FastAPI 기본 구조, Health API, 제출용 브로커 ACL 구성
+
+- 날짜: 2026-11-26
+- 활용 AI: Claude Code (Claude Opus 5.5)
+- 관련 테스트 ID: F01(부분), F02, C13, C14
+- 관련 Commit: 커밋 전
+- 상태: 해결 (남은 문제 있음)
+
+#### 1. 문제 상황 및 개선 목적
+
+- 발생한 문제: 인수인계 점검 중 두 가지 기동 실패 요인 발견
+  - compose.yaml이 `./mosquitto/acl`을 마운트하지만 저장소에는 `acl.example`만 있음
+  - compose.yaml의 app 서비스가 `build: ./app`인데 `app/Dockerfile`이 없음
+- 재현 조건: 현재 저장소 상태(또는 Fresh Clone)에서 `docker compose up -d --build`
+- 오류 메시지 또는 감점 내용: 직접 재현하지 않고 파일 구성 확인으로 발견. Dockerfile이 없으면 빌드가 실패하고, acl 파일이 없으면 Docker가 같은 경로에 빈 디렉터리를 만들어 브로커가 ACL을 읽지 못할 가능성이 높다. 기동 실패 시 자동 채점 0점 (안내서 9절)
+
+#### 2. AI 활용 내용
+
+- 실제 요청 내용 또는 핵심 프롬프트: "Phase 1-1로 FastAPI 기본 구조와 Docker 연동 및 Health API 구현. mosquitto/acl 누락, app/Dockerfile 누락 해결. ACL은 acl.example과 공식 요구사항 확인 후 생성, topic prefix는 임의로 하드코딩하지 않음"
+- AI가 제안한 해결 방법:
+  - prefix를 추측하지 않고 시뮬레이터 코드(`sensor-sim/simulator/config.py`)의 규칙 `"inu/s" + sha256(student_id)[:4]`로 계산한 뒤, 실제 기동 로그와 대조
+  - `mosquitto/acl.example`을 복사하고 prefix만 교체 (권한 줄은 키트 원본 유지)
+  - compose.yaml에 이미 app 서비스(포트 8000, 환경 변수)가 정의돼 있어 수정 없이 app 폴더만 구성
+- 제안 검토 및 채택 이유: ACL의 prefix는 채점 때도 바뀌지 않는 값(안내서 3.2)이고, 안내서 3.7이 ACL 파일에 prefix를 적도록 안내하므로 ACL에 적는 것은 하드코딩 금지 원칙과 충돌하지 않는다. 애플리케이션 코드에는 prefix를 적지 않는다.
+
+#### 3. 원인 분석 및 수정 사항
+
+- 확인된 원인: 초기 저장소 구성 시 키트의 템플릿 파일만 복사하고 학생이 만들어야 하는 파일(acl, 앱)을 아직 만들지 않음
+- 변경 파일:
+  - 신규: `mosquitto/acl`, `app/Dockerfile`, `app/requirements.txt`, `app/.dockerignore`, `app/main.py`, `app/routers/__init__.py`, `app/routers/health.py`
+  - 삭제: `sensor-sim/sim.yaml`, `app/.gitkeep`
+- 핵심 수정 내용:
+  - `GET /api/v1/health` → `200 {"status": "ok"}` (CONTRACT.md 2절)
+  - uvicorn을 `--host 0.0.0.0 --port 8000`으로 실행
+- 수정 이유: `sensor-sim/sim.yaml`은 `sensor-sim/.dockerignore`로 이미지에서 제외되고 compose가 루트 `sim.yaml`을 `/config/sim.yaml`로 마운트하므로 사용되지 않는 복사본이었다 (내용도 루트 sim.yaml과 동일). 나머지 sensor-sim 파일은 키트 원본과 동일함을 diff로 확인했다.
+
+#### 4. 테스트 및 검증
+
+- 테스트 환경: Windows 11, Docker 29.9.3, Docker Compose v5.7.1, 개인 저장소 작업 폴더
+- 실행 명령: `docker compose config --quiet`, `docker compose build`, `docker compose up -d`, `curl.exe -i http://localhost:8000/api/v1/health`, `docker compose exec mosquitto mosquitto_sub/mosquitto_pub ...`, `docker compose exec sim simctl cmd vent-01 on`, `simctl stats`
+- 입력 조건: `.env` 없음 (compose 기본값 사용)
+- 기대 결과: 3개 서비스 기동, health 200, 익명 거부, grader 읽기 가능, bridge의 센서 토픽 쓰기 차단, vent cmd/ack 정상
+- 실제 결과:
+  - 3개 서비스 running, 호스트 공개 포트는 8000 하나
+  - health: `HTTP/1.1 200 OK`, `{"status":"ok"}`
+  - 시뮬레이터 로그 `prefix=inu/sc6a9` — 계산값과 일치
+  - 익명 구독: `Connection Refused: not authorised`
+  - grader 구독: 3건 수신
+  - bridge가 `inu/sc6a9/gym/co2/co2-01`에 `x` 발행 → 같은 토픽을 구독한 grader에게 `x`가 오지 않고 정상 측정값만 수신
+  - vent: cmd와 ack(`result: ok, state: on, duplicate: false`) 수신
+- 관련 증빙: E-001
+
+#### 5. 수정 전후 비교
+
+| 비교 항목 | 수정 전 | 수정 후 |
+|---|---|---|
+| 기능 동작 | app 빌드 불가, 브로커 ACL 파일 없음 | 3개 서비스 기동, health 200 |
+| 오류 발생 여부 | 기동 실패 예상 (파일 누락) | 작업 폴더 기동 오류 없음 |
+| 자동 채점 점수 | 미측정 | 미측정 |
+| 추가 측정 지표 | - | 시뮬레이터 12대 발행 확인 |
+
+#### 6. 개선 결과 및 남은 문제
+
+- 해결 여부: Phase 1-1 범위 해결
+- 추가 확인 사항:
+  - 안내서 3.7은 bridge의 센서 토픽 발행 시 브로커 로그에 `Denied PUBLISH`가 나온다고 설명하지만, 현재 키트 mosquitto.conf의 log_type(error, warning, notice, subscribe)에서는 해당 로그가 출력되지 않았다. 차단은 구독 측에서 확인했다. 캡처 7번에 필요하므로 로그 레벨 조정 여부를 사용자와 결정해야 한다.
+  - Fresh Clone 검증은 커밋 후 수행해야 한다 (mosquitto/acl이 커밋돼야 clone 사본에 포함됨).
+- 후속 작업: Phase 1-2 MQTT 데이터 수신
+
+### LOG-002. ACL 거부 로그 출력과 topic prefix 환경 변수 전달
+
+- 날짜: 2026-11-26
+- 활용 AI: Claude Code (Claude Opus 5.5)
+- 관련 테스트 ID: C14, F12(준비)
+- 관련 Commit: 커밋 전
+- 상태: 해결
+
+#### 1. 문제 상황 및 개선 목적
+
+- 발생한 문제 1: LOG-001에서 bridge의 센서 토픽 발행은 차단됐지만 브로커 로그에 `Denied PUBLISH`가 나오지 않음 (안내서 3.7 확인 표, 설계 문서 캡처 7번 요구)
+- 발생한 문제 2: 앱이 구독할 prefix를 코드에 적지 않고 전달할 방법 필요
+- 재현 조건: 키트 mosquitto.conf(log_type error/warning/notice/subscribe) 그대로 bridge 계정으로 센서 토픽 발행
+
+#### 2. AI 활용 내용
+
+- 실제 요청 내용 또는 핵심 프롬프트: "Denied PUBLISH 로그가 나오도록 개인 저장소 mosquitto 설정에 로그 레벨 추가, 실제 출력 확인. prefix는 Compose 환경 변수로 앱에 전달하되 하드코딩·학번 계산 금지, 공식 키트의 prefix 생성·전달 구조를 먼저 확인"
+- AI가 제안한 해결 방법:
+  - 로그: 출력량이 적은 `log_type information`을 먼저 시도하고, 안 되면 `debug`로 올린다
+  - prefix: 채점기(grade.py)와 시뮬레이터(config.py)를 읽어 prefix가 어디서 정해지는지 확인한 뒤, compose `MQTT_TOPIC_PREFIX`(기본값 포함)로 전달
+- 제안 검토 및 채택 이유: 실제 로그 출력과 채점기 코드를 근거로 판단하기 위함
+
+#### 3. 원인 분석 및 수정 사항
+
+- AI 판단이 틀렸던 부분: AI는 처음에 `log_type information`이면 거부 로그가 나올 것으로 보고 시도했으나, 실제로는 출력되지 않았다. mosquitto 2에서 `Denied PUBLISH`는 debug 레벨로만 기록된다는 것을 실행으로 확인하고 debug로 수정했다.
+- 확인된 원인: 키트 설정에 debug 레벨이 없어서 거부 로그가 기록되지 않음
+- 추가로 발견한 문제: debug는 모든 PUBLISH를 기록해 30초에 251줄(구독자 없을 때)이 쌓인다. 장시간 실행 시 Docker 로그가 계속 커지므로 compose에 로그 크기 제한을 추가했다. 채점기는 실패 진단 때 `logs --tail 25`만 읽으므로 크기 제한이 채점에 영향을 주지 않는다.
+- 공식 키트 확인 결과 (prefix):
+  - 채점기는 `.grader-override.yaml`로 sim만 교체하고 `STUDENT_ID`·`GRADE_SALT`만 주입한다. app 환경 변수는 건드리지 않는다.
+  - 시뮬레이터는 `topic_prefix: auto`일 때 STUDENT_ID로 prefix를 만든다. 채점기는 `simctl list`의 토픽에서 prefix를 알아낸다.
+  - 따라서 prefix는 채점 때도 `inu/sc6a9`이며, 앱은 이 값을 환경 변수로 받으면 된다. 앱에서 학번으로 직접 계산하면 시뮬레이터 내부 규칙을 복제하는 것이 되므로 사용하지 않았다.
+- 변경 파일:
+  - `mosquitto/mosquitto.conf`: `log_type debug` 추가 (키트 원본 sensor-sim/mosquitto/secure/는 수정하지 않음)
+  - `compose.yaml`: mosquitto `logging`(json-file, max-size 10m, max-file 3), app `MQTT_TOPIC_PREFIX: "${MQTT_TOPIC_PREFIX:-inu/sc6a9}"`
+  - `.env.example`: `MQTT_TOPIC_PREFIX` 추가
+  - 신규 `app/config.py`: MQTT 설정 읽기, prefix 형식 검증 (잘못된 값이면 오류 로그, 기동은 유지)
+  - `app/main.py`: 기동 로그에 broker · user · topic_prefix 출력
+
+#### 4. 테스트 및 검증
+
+- 테스트 환경: Windows 11, Docker 29.9.3, Docker Compose v5.7.1, 개인 저장소 작업 폴더
+- 실행 명령: `docker compose up -d --force-recreate mosquitto`, `docker compose up -d --build`, bridge 계정 `mosquitto_pub`, `docker compose logs`, `docker inspect`, `docker compose exec -e MQTT_TOPIC_PREFIX=... app python -c "import config"`
+- 기대 결과: Denied 로그 출력, app과 sim의 prefix 일치, 환경 변수로 prefix 변경 가능, 잘못된 prefix는 오류 로그
+- 실제 결과:
+  - information: Denied 로그 없음 / debug: `Denied PUBLISH from auto-... (d0, q0, r0, m0, 'inu/sc6a9/gym/co2/co2-01', ... (1 bytes))`
+  - mosquitto LogConfig: `{"max-file":"3","max-size":"10m"}`
+  - app 로그 `topic_prefix=inu/sc6a9`, sim 로그 `prefix=inu/sc6a9`
+  - `MQTT_TOPIC_PREFIX=inu/stest docker compose config` → app에 `inu/stest`
+  - `/inu/sc6a9/` → `inu/sc6a9`, `inu` · `inu/+` · 빈 값 → `MQTT_TOPIC_PREFIX 형식 오류` 로그
+  - 재기동 후 health 200, 익명 접속 `not authorised`
+- 관련 증빙: E-002
+
+#### 5. 수정 전후 비교
+
+| 비교 항목 | 수정 전 | 수정 후 |
+|---|---|---|
+| ACL 거부 로그 | 출력 안 됨 | `Denied PUBLISH` 출력 |
+| 브로커 로그 크기 | 제한 없음 | 10MB × 3 파일 |
+| 앱의 prefix | 없음 | 환경 변수로 전달, 기동 로그로 확인 |
+
+#### 6. 개선 결과 및 남은 문제
+
+- 해결 여부: 해결
+- 추가 확인 사항: debug 로그가 burst 상황에서 브로커 지연에 영향을 주는지 자동 채점으로 확인
+- 후속 작업: Phase 1-2에서 `config.MQTT_TOPIC_PREFIX`로 구독 구현
+
 ## 5. 테스트 증빙 관리
 
 | 증빙 ID | 관련 테스트 | 내용 | 파일 또는 로그 위치 |
 |---|---|---|---|
-| E-001 | - | - | - |
+| E-001 | F02, C13, C14 | health 응답, 시뮬레이터 prefix 로그, 브로커 보안 확인, vent cmd/ack | LOG-001 4절 (터미널 출력 기록, 캡처 파일 없음) |
+| E-002 | C14 | Denied PUBLISH 로그, prefix 환경 변수 전달 및 형식 검증 | LOG-002 4절 (터미널 출력 기록, 캡처 파일 없음) |
 
 주요 증빙 대상:
 
@@ -250,8 +386,9 @@ AI를 활용한 기능 구현, 오류 분석, 코드 개선 및 안정성 검증
 
 ## 7. 현재 기록 상태
 
-- 애플리케이션 구현: 미착수
+- 애플리케이션 구현: FastAPI 기본 구조 및 Health API (Phase 1-1)
 - 자동 채점: 미실행
-- 기능 테스트: 미실행
+- 기능 테스트: F02, C13, C14 성공 / F01 부분 확인
 - 오류 주입 테스트: 미실행
-- AI 활용 상세 기록: 개발 시작 이후 작성 예정
+- AI 활용 상세 기록: LOG-001, LOG-002 (AI 판단 오류 수정 사례: LOG-002 log_type information → debug)
+- 제출용 AI_LOG.md: 제출 전 저장소 루트에 정리 예정 (5건 이상, AI 오류 수정 사례 2건 이상 필요 — 현재 2건 기록 중 오류 수정 1건)
