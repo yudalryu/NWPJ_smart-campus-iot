@@ -165,4 +165,4 @@ python <키트>/grader/grade.py . --sim-dir <키트>/sensor-sim
 
 - [`AI_LOG.md`](AI_LOG.md) — AI 활용 기록 (검증 방법 · 틀린 결과와 수정 포함)
 - [`CONTRACT.md`](CONTRACT.md) — API · 토픽 계약 (키트 제공)
-- 설계 문서 PDF — LMS 제출
+- [설계 문서 PDF](<docs/202201665_설계문서.pdf>) — 본문 4쪽 + 실행 화면 캡처 부록 (LMS 제출본과 같은 파일)
