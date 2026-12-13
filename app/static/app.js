@@ -147,6 +147,8 @@ function connectSSE() {
   es.addEventListener("reading", (e) => onReading(JSON.parse(e.data)));
   es.addEventListener("status", (e) => {
     const m = JSON.parse(e.data), d = ensure(m);
+    if (m.status === "offline" && d.status !== "offline") d.offline_at = Date.now();
+    if (m.status !== "offline") d.offline_at = null;
     d.status = m.status; if (m.last_seen) d.last_seen = m.last_seen;
     S.lastEventAt = Date.now(); scheduleRender();
   });
@@ -300,8 +302,16 @@ function view(d) {
     }
   }
   if (v.gauge && !v.rule) v.rule = `경보 기준 ${v.gauge.label}`;
-  if (d.status === "offline") { v.level = "off"; v.state = "연결 끊김"; }
-  else if (d.status === "stale" && v.level !== "bad") { v.level = "warn"; v.state = "소식 없음"; }
+  v.short = d.type === "door" ? (x && x.state === "open" ? v.foot : "변화 시 보고")
+    : d.last_seen ? ago(d.last_seen) : "";
+  if (d.status === "offline") {
+    v.level = "off";
+    v.state = d.offline_at ? `연결 끊김 · ${Math.floor((Date.now() - d.offline_at) / 1000)}초째`
+      : d.last_seen ? `연결 끊김 · ${ago(d.last_seen)} 마지막 수신` : "연결 끊김";
+  } else if (d.status === "stale" && v.level !== "bad") {
+    v.level = "warn";
+    v.state = d.last_seen ? `소식 없음 · ${Math.floor((now() - d.last_seen) / 1000)}초째` : "소식 없음";
+  }
   return v;
 }
 
@@ -338,7 +348,7 @@ function renderSummary() {
   const html = [
     tile("ok", "✅", "정상 작동", `${c.online}<small>/ ${devs.length}대</small>`, "데이터가 잘 들어오는 기기"),
     tile(c.stale ? "warn" : "", "⏳", "소식 없음", `${c.stale}<small>대</small>`, "연결은 됐는데 30초 넘게 조용함"),
-    tile(c.offline ? "bad" : "", "🔌", "연결 끊김", `${c.offline}<small>대</small>`, "기기가 네트워크에서 떨어짐"),
+    tile(c.offline ? "off" : "", "🔌", "연결 끊김", `${c.offline}<small>대</small>`, "기기가 네트워크에서 떨어짐"),
     tile(recent ? "bad" : "", "🚨", "경보", `${S.alerts.length}<small>건</small>`,
       last ? `최근: ${hms(last.created_at)} ${ALERT_KO[last.type] || last.type}` : "아직 경보 없음"),
   ].join("");
@@ -385,11 +395,12 @@ function renderRooms() {
   if (!rooms.length) { $("rooms").innerHTML = `<div class="empty" style="grid-column:1/-1">기기 데이터를 기다리는 중이에요…</div>`; S.layoutSig = ""; return; }
 
   for (const [room, devs] of rooms) {
-    let alarm = false;
+    let alarm = false, warnN = 0;
     for (const d of devs) {
       const t = S.tiles.get(d.device_id); if (!t) continue;
       const v = view(d);
       if (v.level === "bad") alarm = true;
+      if (v.level === "warn" && d.status !== "stale") warnN += 1;
       const cls = `tile ${v.level}${t.parts.ctl ? " has-ctl" : ""}`;   // 버튼이 있는 칸(환기장치)은 안내 띠를 띄우지 않는다
       const susCls = (d.suspect || []).length && v.level !== "bad" && v.level !== "off" ? " suspect" : "";
       if (t.cls !== cls + susCls) { t.el.className = cls + susCls; t.cls = cls + susCls; }
@@ -405,7 +416,9 @@ function renderRooms() {
         : `hsl(${Math.round(40 * (1 - h))}, ${Math.round(45 + 40 * h)}%, ${Math.round(42 - 4 * h)}%)`;
       set(t, "rule", esc(v.rule || ""));
       set(t, "gauge", picture(d, v));
-      set(t, "foot", `<span class="id">${esc(d.device_id)} · <b class="st-word ${esc(d.status)}">${esc(d.status)}</b> · ${esc(v.foot)}</span><span class="zoom" title="눌러서 최근 10분 그래프 보기">📈<b>그래프</b></span>`);
+      set(t, "foot", `<span class="id">${esc(d.device_id)}</span>
+        <span class="st-pill ${esc(d.status)}">${esc((d.status || "").toUpperCase())}${v.short ? " · " + esc(v.short) : ""}</span>
+        <span class="zoom" title="눌러서 최근 10분 그래프 보기">📈<b>그래프</b></span>`);
       if (t.parts.ctl) set(t, "ctl", ventControls(d));
       if (t.canvas) drawSpark(t.canvas, S.series.get(d.device_id) || [], v);
       if (t.bg) drawSpark(t.bg, S.series.get(d.device_id) || [], v);          // 칸 배경에 실시간 그래프
@@ -420,7 +433,13 @@ function renderRooms() {
     if (r) {
       const nm = `${esc(roomLabel(room))}${roomLabel(room) !== room ? `<small>${esc(room)}</small>` : ""}`;
       if (r.cache.name !== nm) { r.name.innerHTML = nm; r.cache.name = nm; }
-      const flag = alarm ? `<span class="room-flag bad">경보 중</span>` : `<span class="room-flag ok">이상 없음</span>`;
+      // 방 상태도 칸 · 요약과 같은 색 말투로: 경보(빨강) > 끊김(검정) > 소식 없음(주황) > 이상 없음
+      const offN = devs.filter((d) => d.status === "offline").length;
+      const staleN = devs.filter((d) => d.status === "stale").length;
+      const flag = alarm ? `<span class="room-flag bad">🚨 경보 중</span>`
+        : offN ? `<span class="room-flag off">🔌 끊김 ${offN}대</span>`
+        : staleN ? `<span class="room-flag check long">⏳ 소식없음 ${staleN}대</span>`
+        : warnN ? `<span class="room-flag check">⚠️ 주의 ${warnN}대</span>` : `<span class="room-flag ok">✅ 이상 없음</span>`;
       if (r.cache.flag !== flag) { r.flag.outerHTML = flag; r.flag = r.art.querySelector(".room-flag"); r.cache.flag = flag; }
       const ac = `room${alarm ? " is-alarm" : ""}`;   // "alarm" 은 경보 팝업 이름이라 겹치지 않게
       if (r.art.className !== ac) r.art.className = ac;

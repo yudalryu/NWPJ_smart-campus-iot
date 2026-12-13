@@ -412,3 +412,50 @@ dialog.deny::backdrop { background: rgba(15,23,42,.5); }
   background: #fff; border-radius: 50%; width: 20px; height: 20px; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 /* 잠긴 버튼은 회색 점선만으로 표시 (좁은 칸에서 글자가 가려지지 않게 자물쇠 배지는 뺌) */
 .vent-btns .btn.locked::after { display: none; }
+.room-flag.check { background: #fed7aa; color: #9a3412; font-weight: 800; }
+
+/* ── 연결 끊김: 회색 대신 '꺼진 화면'처럼 진한 남회색 + 사선 줄무늬, 글씨는 흰색 ── */
+.tile.off { background: repeating-linear-gradient(135deg, #334155 0 14px, #3b4a5f 14px 28px) !important;
+  border: 4px dashed #0f172a !important; color: #fff; }
+.tile.off .t-name, .tile.off .t-val, .tile.off .t-val .u, .tile.off .t-val .s, .tile.off .t-foot, .tile.off .st-word { color: #e2e8f0 !important; }
+.tile.off .t-val, .tile.off .gauge, .tile.off canvas, .tile.off .dial { opacity: .45; }
+.tile.off .t-state.off { color: #0f172a; background: #fff; font-size: 16px; font-weight: 900; padding: 3px 12px; border-radius: 999px; }
+.tile.off .t-state.off::before { content: "🔌 "; }
+.tile.off .zoom { background: #fff; color: #0f172a; }
+.tile.off .st-word.offline { color: #fca5a5 !important; }
+/* 소식 없음(stale)도 상태 글자를 크게 */
+.tile.warn .t-state { font-size: 15px; }
+/* 연결 끊김: 더 진하게 — 거의 검정 바탕 + 아주 옅은 줄무늬 */
+.tile.off { background: repeating-linear-gradient(135deg, #0b1120 0 14px, #111827 14px 28px) !important; border: 4px dashed #000 !important; }
+.tile.off .t-val, .tile.off .gauge, .tile.off canvas, .tile.off .dial { opacity: .35; }
+
+/* 연결 끊김은 어디서나 같은 '검정' — 요약 칸 · 방 상태 · 범례 · 센서 칸 통일 */
+.sum.off { background: #0b1120; border-color: #000; }
+.sum.off .lab, .sum.off .val, .sum.off .val small { color: #fff; }
+.sum.off .ico { background: #fff; }
+.room-flag { white-space: nowrap; }
+.room-flag.off { background: #0b1120; color: #fff; font-weight: 800; }
+.room-flag.check { background: #fed7aa; color: #9a3412; }
+.lv.off { background: #0b1120; }
+.room.has-off { border-color: #0b1120; }
+/* 방 상태도 신호등 색: 초록(이상 없음) · 주황(주의 · 소식 없음) · 빨강(경보) · 검정(끊김) */
+.room-flag.ok { background: #dcfce7; color: #15803d; font-weight: 800; }
+
+/* 칸 아래: 기기 이름 · 상태 배지(ONLINE · 3초 전) · 그래프 버튼 — 상태 배지는 잘리지 않게 */
+.t-foot { gap: 6px; }
+.t-foot .id { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pill { flex: none; font-size: 11px; font-weight: 900; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.st-pill.online { background: #dcfce7; color: #15803d; }
+.st-pill.stale { background: #f97316; color: #fff; }
+.st-pill.offline { background: #fff; color: #0b1120; }
+.tile.bad .st-pill.online { background: #fff; color: #b91c1c; }
+.t-foot .zoom { flex: none; }
+
+/* 방 상태 배지가 왼쪽 칸 밖으로 넘치지 않게 */
+.room-flag { max-width: 100%; box-sizing: border-box; }
+.room-flag.long { font-size: .88em; letter-spacing: -.02em; padding-left: 8px; padding-right: 8px; }
+
+/* 경보 칸: "과부하!" 배지를 이름 줄 오른쪽에 붙여 게이지를 가리지 않게 */
+.tile.bad .t-head { flex-wrap: nowrap; }
+.tile.bad .t-name { min-width: 0; overflow: hidden; }
+.tile.bad .t-state { flex: none; font-size: 15px; padding: 2px 10px; }
