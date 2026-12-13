@@ -22,6 +22,7 @@ const ALERT_KO = { overheat: "과열", co2_high: "CO2 높음", overload: "전력
 const ALERT_RULE = { overheat: "온도 ≥ 30°C", co2_high: "CO2 ≥ 2500ppm", overload: "전력 ≥ 600W",
   over_capacity: "인원 > 정원", door_open_long: "문 120초 이상 열림", fall: "충격 ≥ 2.5g" };
 const ALERT_KIND = { overheat: "env", co2_high: "co2", overload: "power", over_capacity: "occupancy", door_open_long: "door", fall: "imu" };
+const SUSPECT_KO = { stuck: "🧊 값 고착 의심", skew: "🕒 시계 어긋남", flapping: "📶 연결 불안정" };
 const REASON_KO = { bad_json: "깨진 JSON (잘린 메시지)", missing_field: "필수 항목 빠짐",
   bad_type: "숫자 자리에 글자", out_of_range: "말이 안 되는 값 (범위 밖)" };
 const ROOM_KO = { gym: "체육관", lounge: "라운지", lab: "실습실", r: "강의실", room: "강의실", hall: "강당",
@@ -103,6 +104,8 @@ async function boot() {
   refreshStats();
   connectSSE();
   S.timers.push(setInterval(render, 1000));
+  document.body.classList.add("coach");                      // 처음 3초: 📈 버튼이 반짝이며 "눌러 보세요"
+  setTimeout(() => document.body.classList.remove("coach"), 3000);
   S.timers.push(setInterval(refreshStats, 3000));
   S.timers.push(setInterval(syncOverview, 15000));
   render();
@@ -160,7 +163,7 @@ function ensure(m) {
 
 function onReading(m) {
   const d = ensure(m);
-  d.data = m.data; d.seq = m.seq; d.last_seen = m.received_at;
+  d.data = m.data; d.seq = m.seq; d.last_seen = m.received_at; d.suspect = m.suspect || [];
   if (d.status !== "offline") d.status = "online";
   const v = metric(d.type, m.data);
   if (v !== null) {
@@ -244,7 +247,7 @@ function metric(type, data) {
 /* 기기 하나 → 타일에 보일 내용 */
 function view(d) {
   const x = d.data;
-  let v = { level: "ok", state: "정상", val: "—", gauge: null, limit: undefined, foot: d.last_seen ? ago(d.last_seen) : "기다리는 중" };
+  let v = { level: "ok", state: "정상", val: '<span class="s">수신 대기 중…</span>', gauge: null, limit: undefined, foot: d.last_seen ? ago(d.last_seen) : "기다리는 중" };
   if (x) switch (d.type) {
     case "env": {
       const t = x.temperature;
@@ -290,7 +293,7 @@ function view(d) {
     case "vent": {
       const on = x.state === "on";
       v.state = on ? "돌아가는 중" : "꺼져 있어요";
-      v.val = `${on ? "켜짐" : "꺼짐"}<span class="s">${Math.round(x.power)}W</span>`;
+      v.val = `<span class="fan sm ${on ? "spin" : ""}">🌀</span> ${on ? "켜짐" : "꺼짐"}<span class="s">${Math.round(x.power)}W</span>`;
       v.on = on;
       v.rule = "관리자만 켜고 끌 수 있어요";
       break;
@@ -360,10 +363,10 @@ function buildLayout(rooms) {
       const el = document.createElement("div");
       el.className = "tile";
       el.dataset.detail = d.device_id;
-      el.innerHTML = `<div class="t-head"></div><div class="t-gauge"></div><div class="t-val"></div><div class="t-rule"></div>
+      el.innerHTML = `${d.type === "door" ? "" : '<canvas class="t-bg"></canvas>'}<div class="t-head"></div><div class="t-gauge"></div><div class="t-val"></div><div class="t-rule"></div>
         ${d.type === "vent" ? '<div class="t-ctl"></div>' : ""}<div class="t-foot"></div>`;
       const q = (s) => el.querySelector(s);
-      S.tiles.set(d.device_id, { el, cls: "", cache: {}, canvas: q(".t-spark"),
+      S.tiles.set(d.device_id, { el, cls: "", cache: {}, canvas: q(".t-spark"), bg: q(".t-bg"),
         parts: { head: q(".t-head"), val: q(".t-val"), rule: q(".t-rule"), gauge: q(".t-gauge"), ctl: q(".t-ctl"), foot: q(".t-foot") } });
       tiles.appendChild(el);
     });
@@ -387,17 +390,31 @@ function renderRooms() {
       const t = S.tiles.get(d.device_id); if (!t) continue;
       const v = view(d);
       if (v.level === "bad") alarm = true;
-      const cls = `tile ${v.level}`;
-      if (t.cls !== cls) { t.el.className = cls; t.cls = cls; }
+      const cls = `tile ${v.level}${t.parts.ctl ? " has-ctl" : ""}`;   // 버튼이 있는 칸(환기장치)은 안내 띠를 띄우지 않는다
+      const susCls = (d.suspect || []).length && v.level !== "bad" && v.level !== "off" ? " suspect" : "";
+      if (t.cls !== cls + susCls) { t.el.className = cls + susCls; t.cls = cls + susCls; }
       t.el.style.setProperty("--heat", heat(v).toFixed(2));
+      const sus = (d.suspect || []).map((k) => SUSPECT_KO[k]).filter(Boolean);
       set(t, "head", `<span class="t-name"><span class="emo">${TYPE_EMO[d.type] || "📟"}</span>${TYPE_KO[d.type] || d.type}</span>
-        <span class="t-state ${v.level}">${esc(v.state)}</span>`);
+        ${sus.length && v.level !== "bad" && v.level !== "off"
+          ? `<span class="t-sus" title="계약 경보는 아니지만 확인이 필요한 증상">${sus.join(" · ")}</span>`
+          : `<span class="t-state ${v.level}">${esc(v.state)}</span>`}`);
       set(t, "val", v.val);
+      const h = heat(v);
+      t.parts.val.style.color = v.level === "off" || h === 0 ? ""
+        : `hsl(${Math.round(40 * (1 - h))}, ${Math.round(45 + 40 * h)}%, ${Math.round(42 - 4 * h)}%)`;
       set(t, "rule", esc(v.rule || ""));
       set(t, "gauge", picture(d, v));
-      set(t, "foot", `<span class="id">${esc(d.device_id)} · <b class="st-word ${esc(d.status)}">${esc(d.status)}</b> · ${esc(v.foot)}</span><span class="zoom" title="크게 보기">⤢</span>`);
+      set(t, "foot", `<span class="id">${esc(d.device_id)} · <b class="st-word ${esc(d.status)}">${esc(d.status)}</b> · ${esc(v.foot)}</span><span class="zoom" title="눌러서 최근 10분 그래프 보기">📈<b>그래프</b></span>`);
       if (t.parts.ctl) set(t, "ctl", ventControls(d));
       if (t.canvas) drawSpark(t.canvas, S.series.get(d.device_id) || [], v);
+      if (t.bg) drawSpark(t.bg, S.series.get(d.device_id) || [], v);          // 칸 배경에 실시간 그래프
+      // 테두리 전체를 위험도 색으로 (평소엔 회색 얇게 → 기준에 가까울수록 굵고 진하게)
+      // 주의 · 위험은 CSS 가 칸 전체 테두리를 굵게 칠한다. 정상인데 기준에 다가가는 중일 때만 여기서 서서히 물들인다
+      const border = v.level !== "ok" || susCls ? "" : h > 0
+        ? `hsl(${Math.round(40 * (1 - h))}, ${Math.round(60 + 30 * h)}%, ${Math.round(50 - 6 * h)}%)` : "";
+      t.el.style.borderColor = border;
+      t.el.style.borderWidth = border ? `${2 + Math.round(2 * h)}px` : "";
     }
     const r = S.roomEls.get(room);
     if (r) {
@@ -405,7 +422,7 @@ function renderRooms() {
       if (r.cache.name !== nm) { r.name.innerHTML = nm; r.cache.name = nm; }
       const flag = alarm ? `<span class="room-flag bad">경보 중</span>` : `<span class="room-flag ok">이상 없음</span>`;
       if (r.cache.flag !== flag) { r.flag.outerHTML = flag; r.flag = r.art.querySelector(".room-flag"); r.cache.flag = flag; }
-      const ac = `room${alarm ? " alarm" : ""}`;
+      const ac = `room${alarm ? " is-alarm" : ""}`;   // "alarm" 은 경보 팝업 이름이라 겹치지 않게
       if (r.art.className !== ac) r.art.className = ac;
     }
   }
@@ -413,15 +430,16 @@ function renderRooms() {
 
 /* 칸 가운데 그림: 숫자 센서는 반원 게이지(빨간 구간 = 경보 기준 이상), 문 · 환기장치는 움직이는 그림 */
 function picture(d, v) {
-  if (d.type === "vent") return `<div class="pic"><span class="fan ${v.on ? "spin" : ""}">🌀</span></div>`;
+  if (d.type === "vent") return "";
   if (d.type === "door" && !v.gauge) return `<div class="pic"><span class="door ${v.open ? "open" : ""}">🚪</span></div>`;
   if (!v.gauge) return `<div class="pic"><span>${TYPE_EMO[d.type] || "📟"}</span></div>`;
   const g = v.gauge, pct = (val) => Math.max(0, Math.min(100, ((val - g.min) / (g.max - g.min)) * 100));
   const p = pct(g.value), m = pct(g.mark);
   // 기준에 가까워질수록 채도 · 명도를 올린다: 평소엔 무채색, 기준 근처에서 주황, 넘으면 선명한 빨강
   const t = heat(v);
-  const col = v.level === "off" ? "#cbd5e1"
-    : `hsl(${Math.round(40 * (1 - t))}, ${Math.round(12 + 76 * t)}%, ${Math.round(38 + 10 * t)}%)`;
+  // 범례와 같은 신호등 색: 평소 = 초록, 기준에 다가가면 주황 → 넘으면 빨강
+  const col = v.level === "off" ? "#cbd5e1" : t === 0 ? "#16a34a"
+    : `hsl(${Math.round(38 * (1 - t))}, ${Math.round(80 + 10 * t)}%, ${Math.round(48 - 2 * t)}%)`;
   const arc = "M8,50 A42,42 0 0 1 92,50";
   return `<svg class="dial" viewBox="0 0 100 56" aria-hidden="true">
     <path d="${arc}" pathLength="100" class="track"/>
@@ -434,21 +452,27 @@ function picture(d, v) {
 function heat(v) {
   if (!v.gauge || v.level === "off") return 0;
   const g = v.gauge, r = (g.value - g.min) / ((g.mark - g.min) || 1);
-  return Math.max(0, Math.min(1, (r - 0.55) / 0.45));
+  return Math.max(0, Math.min(1, (r - 0.75) / 0.25));   // 기준의 75% 까지는 무채색
 }
 
 function ventControls(d) {
-  if (S.role !== "manager") return `<div class="vent-lock">🔒 조작은 관리자만 가능</div>`;
+  // viewer 에게도 버튼은 보여 준다 — 누르면 실제로 서버에 요청하고, 서버가 403 으로 거절하는 것을 팝업으로 보여 준다
+  if (S.role !== "manager") return `<div class="vent-btns">
+    <button class="btn locked" data-cmd="on" data-did="${esc(d.device_id)}" title="관리자만 조작할 수 있어요">켜기</button>
+    <button class="btn locked" data-cmd="off" data-did="${esc(d.device_id)}" title="관리자만 조작할 수 있어요">끄기</button>
+    <button class="btn graph-btn" title="최근 10분 그래프">📈</button></div>`;
   if (S.pending.has(d.device_id)) return `<div class="vent-btns"><button class="btn" disabled style="grid-column:1/-1">⏳ 명령 보내는 중…</button></div>`;
   const st = d.data?.state;
   return `<div class="vent-btns">
     <button class="btn ${st === "on" ? "on-now" : ""}" data-cmd="on" data-did="${esc(d.device_id)}">켜기</button>
-    <button class="btn ${st === "off" ? "off-now" : ""}" data-cmd="off" data-did="${esc(d.device_id)}">끄기</button></div>`;
+    <button class="btn ${st === "off" ? "off-now" : ""}" data-cmd="off" data-did="${esc(d.device_id)}">끄기</button>
+    <button class="btn graph-btn" title="최근 10분 그래프">📈</button></div>`;
 }
 
 function drawSpark(c, arr, v) {
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth || 160, h = c.clientHeight || 26;
+  if (!w || !h) return;
   if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
   const g = c.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -464,9 +488,9 @@ function drawSpark(c, arr, v) {
     g.strokeStyle = "rgba(220,38,38,.5)"; g.setLineDash([3, 3]); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, Y(v.limit)); g.lineTo(w, Y(v.limit)); g.stroke(); g.setLineDash([]);
   }
-  const col = v.level === "bad" ? "#dc2626" : v.level === "warn" ? "#d97706" : v.level === "off" ? "#94a3b8" : "#334155";
+  const col = v.level === "bad" ? "#ffffff" : v.level === "warn" ? "#d97706" : v.level === "off" ? "#94a3b8" : "#16a34a";   // 위험 칸은 빨간 바탕이라 흰 선
   g.beginPath(); arr.forEach(([t, y], i) => (i ? g.lineTo(X(t), Y(y)) : g.moveTo(X(t), Y(y))));
-  g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+  g.strokeStyle = col; g.lineWidth = 2.5; g.stroke();
   const [lt, ly] = arr[arr.length - 1];
   g.fillStyle = col; g.beginPath(); g.arc(X(lt), Y(ly), 3, 0, 7); g.fill();
 }
@@ -521,7 +545,7 @@ function renderQuality() {
     <div class="q-note">💡 브로커(우체국)는 메시지를 검사하지 않아요. 이 앱이 <b>깨진 메시지 · 범위 밖 값 · 같은 번호(seq)의 중복</b>을 골라내서
       저장 · 경보 · 화면에 쓰지 않습니다.</div>
     <div class="q-sys">
-      <span>📡 MQTT ${s.mqtt_connected ? "✅ 연결됨" : "❌ 끊김"}</span><span>🔄 접속 ${s.mqtt_connects}회</span>
+      <span>📡 MQTT ${s.mqtt_connected ? "✅ 연결됨" : "❌ 끊김"}</span><span>🔄 접속 ${s.mqtt_connects}회</span><span>♻️ 기기 재시작 감지 ${s.seq_resets || 0}회</span>
       <span>⏱️ 화면 지연 ${p95 === null ? "-" : (p95 / 1000).toFixed(2) + "초"}</span><span>🖥️ 화면 ${s.sse_clients}개</span>
       <span>📦 대기 ${s.queue_depth}</span><span>⏳ 가동 ${Math.floor(up / 3600)}시간 ${Math.floor(up / 60) % 60}분</span>
     </div>`;
@@ -538,6 +562,12 @@ function renderCmds() {
 }
 
 /* ── 환기 제어 · 상세 ─────────────────────────────────────────── */
+function showDenied(did, action) {
+  $("deny-meta").textContent = `POST /api/v1/devices/${did}/commands  {"action": "${action}"}  →  403 Forbidden`;
+  $("deny").showModal();
+}
+$("deny-ok").addEventListener("click", () => $("deny").close());
+
 function toast(msg, kind = "") {
   const t = $("toast"); t.textContent = msg; t.className = `toast ${kind}`; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 4500);
@@ -550,7 +580,7 @@ $("rooms").addEventListener("click", async (ev) => {
     ev.stopPropagation();
     const did = btn.dataset.did, action = btn.dataset.cmd, word = action === "on" ? "켜기" : "끄기";
     S.pending.add(did); render();
-    toast(`⏳ 환기장치 ${word} 명령을 보내는 중…`, "info");
+    if (S.role === "manager") toast(`⏳ 환기장치 ${word} 명령을 보내는 중…`, "info");
     const t0 = performance.now();
     try {
       const r = await api(`/devices/${encodeURIComponent(did)}/commands`, { method: "POST",
@@ -560,7 +590,8 @@ $("rooms").addEventListener("click", async (ev) => {
       else if (r.result === "state_confirmed") toast(`👀 응답은 없었지만 실제로 ${r.state === "on" ? "켜진" : "꺼진"} 것을 확인했어요 (${sec}초)`, "info");
       else toast(`❌ 환기장치 ${word} 실패 — 기기가 응답하지 않아요`, "bad");
     } catch (e) {
-      toast(e.status === 403 ? "🔒 관리자만 조작할 수 있어요" : `❌ 명령 실패: ${e.message}`, "bad");
+      if (e.status === 403) showDenied(did, action);
+      else toast(`❌ 명령 실패: ${e.message}`, "bad");
     } finally {
       S.pending.delete(did); render(); refreshStats();
     }

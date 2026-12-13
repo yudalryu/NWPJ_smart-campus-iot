@@ -33,6 +33,8 @@
   <div class="legend">
     <span><i class="lv ok"></i>정상</span><span><i class="lv warn"></i>주의</span><span><i class="lv bad"></i>위험 · 경보</span>
     <span><i class="lv off"></i>연결 끊김</span>
+    <span><i class="lv sus"></i>의심 증상</span>
+    <span class="legend-tip">📈 칸에 마우스를 올리거나 누르면 그래프를 크게 볼 수 있어요</span>
   </div>
 
   <!-- ── 본문: 방 + 옆 패널 ── -->
@@ -82,6 +84,15 @@
   <button class="btn danger big" id="alarm-ok">확인했어요</button>
 </dialog>
 
+<!-- ── 권한 없음 (viewer 가 제어 버튼을 눌렀을 때 — 서버의 실제 403 응답) ── -->
+<dialog id="deny" class="deny">
+  <div class="deny-icon">🔒</div>
+  <div class="deny-title">권한이 없어요</div>
+  <div class="deny-msg"><b>보기 전용(viewer)</b> 계정은 환기장치를 켜거나 끌 수 없어요.<br>관리자(manager)로 로그인해 주세요.</div>
+  <div class="deny-meta" id="deny-meta">403 Forbidden</div>
+  <button class="btn primary big" id="deny-ok">확인</button>
+</dialog>
+
 <!-- ── 기기 상세 ── -->
 <dialog id="detail" class="detail">
   <div class="detail-head">
@@ -106,10 +117,11 @@
     <div class="g-item"><div class="g-ico"><span class="lv ok"></span><span class="lv warn"></span><span class="lv bad"></span></div>
       <div><b>색 = 신호등</b><p>평소엔 흰색. <span class="t-warn">주황</span>은 주의, <span class="t-bad">빨강</span>은 위험이에요. 빨간 칸만 보면 됩니다.</p></div></div>
     <div class="g-item"><div class="g-ico">📏</div><div><b>막대와 빨간 눈금</b><p>막대가 빨간 눈금을 넘으면 경보가 울려요. (예: CO2 2500ppm)</p></div></div>
-    <div class="g-item"><div class="g-ico">👆</div><div><b>칸을 누르면</b><p>최근 10분 그래프와 받은 기록이 크게 열려요.</p></div></div>
+    <div class="g-item"><div class="g-ico">📈</div><div><b>📈 그래프 버튼</b><p>칸의 오른쪽 아래 <b>📈 그래프</b>를 누르면 최근 10분 그래프와 받은 기록이 크게 열려요.</p></div></div>
     <div class="g-item"><div class="g-ico">🌀</div><div><b>환기장치</b><p>관리자는 <b>켜기 / 끄기</b> 버튼으로 조작해요. 켜지면 팬이 돌아갑니다.</p></div></div>
     <div class="g-item"><div class="g-ico">🚨</div><div><b>경보 팝업</b><p>위험한 값이 들어오면 화면 가운데에 팝업과 소리로 알려요. (🔔로 소리 끄기)</p></div></div>
     <div class="g-item"><div class="g-ico">⏳</div><div><b>소식 없음 / 연결 끊김</b><p>30초 넘게 데이터가 없으면 '소식 없음', 기기가 떨어지면 '연결 끊김'이에요.</p></div></div>
+    <div class="g-item"><div class="g-ico">🟣</div><div><b>보라색 = 의심 증상</b><p>경보는 아니지만 이상해요. 🧊 값이 계속 똑같음 · 🕒 기기 시계가 어긋남 · 📶 연결이 자꾸 끊김.</p></div></div>
     <div class="g-item"><div class="g-ico">📋</div><div><b>오른쪽 탭</b><p>경보 기록 · 데이터 검사(버린 메시지) · 명령 기록을 볼 수 있어요.</p></div></div>
   </div>
 </dialog>

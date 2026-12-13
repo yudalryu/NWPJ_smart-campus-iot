@@ -78,7 +78,7 @@ body { background-color: #e9eef4;
 .rooms { display: grid; grid-template-rows: repeat(var(--rows, 3), minmax(0, 1fr)); gap: 12px; min-height: 0; }
 .room { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; background: var(--card); border-radius: 16px;
   padding: 12px; border: 1px solid var(--line); min-height: 0; }
-.room.alarm { border: 2px solid var(--bad); animation: roomflash 1.2s infinite; }
+.room.is-alarm { border: 2px solid var(--bad); animation: roomflash 1.2s infinite; }
 @keyframes roomflash { 50% { box-shadow: 0 0 0 5px rgba(220,38,38,.15); } }
 .room-head { display: flex; flex-direction: column; gap: 8px; justify-content: center; padding-left: 6px; border-right: 1px solid var(--line); }
 .room-name { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; }
@@ -183,11 +183,11 @@ body { background-color: #e9eef4;
 .login-error { color: var(--bad); font-size: 15px; font-weight: 700; min-height: 1.2em; margin: 0; }
 .login-roles { display: grid; gap: 4px; font-size: 14px; color: var(--ink-2); background: var(--bg); border-radius: 12px; padding: 10px; }
 
-.alarm { border: none; border-radius: 22px; padding: 28px 30px 24px; width: min(460px, 92vw); text-align: center;
+dialog.alarm { border: none; border-radius: 22px; padding: 28px 30px 24px; width: min(460px, 92vw); text-align: center;
   border-top: 10px solid var(--bad); box-shadow: 0 30px 90px rgba(220,38,38,.4); }
-.alarm[open] { animation: pop .35s cubic-bezier(.2,1.4,.4,1); }
+dialog.alarm[open] { animation: pop .35s cubic-bezier(.2,1.4,.4,1); }
 @keyframes pop { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
-.alarm::backdrop { background: rgba(127, 29, 29, .4); }
+dialog.alarm::backdrop { background: rgba(127, 29, 29, .4); }
 .alarm-icon { font-size: 62px; animation: shake .5s infinite; }
 @keyframes shake { 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
 .alarm-title { font-size: 30px; font-weight: 900; color: var(--bad); letter-spacing: -0.03em; margin-top: 4px; }
@@ -247,3 +247,168 @@ body { background-color: #e9eef4;
 .tile:hover .zoom { transform: scale(1.25); background: var(--brand); color: #fff; }
 .tile:hover { box-shadow: 0 6px 18px rgba(19,35,61,.12); transform: translateY(-2px); }
 .tile { transition: background .3s, border-color .3s, transform .15s, box-shadow .15s; }
+
+/* 의심 증상: 경보(빨강)와 헷갈리지 않게 보라색 */
+.t-sus { font-size: 12px; font-weight: 800; color: #fff; background: #7c3aed; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.tile:has(.t-sus) { border-color: #7c3aed; }
+.lv.sus { background: #7c3aed; }
+
+/* ── 의심 증상: 칸 전체를 보라색으로 확실하게 ── */
+.tile.suspect { background: #f5f3ff; border: 3px solid #7c3aed; animation: susglow 1.6s infinite; }
+.tile.suspect::before { background: #7c3aed; width: 6px; }
+.tile.suspect .t-val { color: #6d28d9 !important; }
+@keyframes susglow { 50% { box-shadow: 0 0 0 5px rgba(124,58,237,.18); } }
+.t-sus { font-size: 13px; padding: 3px 10px; }
+
+/* ── 그래프 보기 버튼: 아이콘 + 글자, 마우스를 올리면 칸에 안내가 뜬다 ── */
+.zoom { width: auto; height: 24px; padding: 0 8px; gap: 3px; display: inline-flex; align-items: center; border-radius: 999px;
+  font-size: 12px; background: #e0e7ff; color: var(--brand); }
+.zoom b { font-size: 11px; font-weight: 800; }
+.tile:hover .zoom { transform: scale(1.12); background: var(--brand); color: #fff; }
+.tile::after { content: "📈 눌러서 그래프 보기"; position: absolute; inset: auto 0 0 0; padding: 6px; text-align: center;
+  font-size: 13px; font-weight: 800; color: #fff; background: rgba(29,78,216,.92); transform: translateY(100%);
+  transition: transform .18s; pointer-events: none; }
+.tile:hover::after { transform: translateY(0); }
+.coach .zoom { animation: coach 1s ease-in-out infinite; background: var(--brand); color: #fff; }
+@keyframes coach { 50% { transform: scale(1.25); box-shadow: 0 0 0 6px rgba(29,78,216,.25); } }
+
+/* ── 칸 배경에 반투명 실시간 그래프 (누르지 않아도 흐름이 보인다) ── */
+.t-bg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .2; pointer-events: none; z-index: 0; }
+.tile > *:not(.t-bg) { position: relative; z-index: 1; }
+.tile.bad .t-bg, .tile.warn .t-bg { opacity: .3; }
+
+/* ── 위험이면 숫자 자체를 빨간 바탕 흰 글씨로 ── */
+.tile.bad .t-val { color: #fff !important; background: var(--bad); border-radius: 12px; padding: 0 12px; align-self: center; }
+.tile.bad .t-val .u, .tile.bad .t-val .s { color: #fee2e2; }
+.tile.warn .t-val { color: #b45309; }
+.tile { border-width: 1px; transition: background .3s, border-color .3s, border-width .3s, transform .15s, box-shadow .15s; }
+.tile::after { z-index: 2; }
+.legend-tip { margin-left: auto; color: var(--brand); font-weight: 700; background: #e0e7ff; padding: 4px 12px; border-radius: 999px; }
+.fan.sm { font-size: 24px; vertical-align: -3px; }
+
+/* ── 상태가 바뀌면 칸 전체 테두리가 확 바뀐다 (왼쪽 얇은 줄 대신 ㅁ 테두리) ── */
+.tile.warn, .tile.bad, .tile.suspect { }
+.tile.warn { border: 4px solid var(--warn) !important; background: #fff3df; }
+.tile.bad { border: 5px solid var(--bad) !important; background: #ffe1e1; box-shadow: 0 0 0 4px rgba(220,38,38,.22); }
+.tile.suspect { border: 4px solid #7c3aed !important; background: #f1ebff; }
+.tile.off { border: 3px dashed #94a3b8 !important; }
+.tile.warn::before, .tile.bad::before, .tile.suspect::before, .tile.off::before { display: none; }
+
+/* 환기장치처럼 버튼이 있는 칸: 아래에서 올라오는 안내 띠가 버튼을 가리지 않게 끈다 (📈 버튼은 그대로) */
+.tile.has-ctl::after { display: none; }
+.tile.has-ctl:hover { transform: none; }
+.vent-btns .btn { position: relative; z-index: 3; }
+
+/* 그래프 안내: 진한 파란 바탕 · 흰 글씨로 대비를 크게, 색 설명 줄 가운데에 */
+.legend { justify-content: flex-start; }
+.legend-tip { margin: 0 auto; background: var(--brand); color: #fff; font-size: 15px; font-weight: 800;
+  padding: 6px 16px; box-shadow: 0 4px 12px rgba(29,78,216,.3); }
+/* 게이지의 위험 구간(경보 기준 이상)을 진한 빨강으로 — 바늘이 다가가는 게 보이게 */
+.dial .zone { stroke: #ef4444; opacity: .9; }
+
+/* 환기장치: 📈 를 켜기 · 끄기 옆에 두어 칸이 작아도 항상 보이게 (아래 줄의 📈 는 숨김) */
+.vent-btns { grid-template-columns: 1fr 1fr auto; }
+.vent-btns.lock { grid-template-columns: 1fr auto; }
+.vent-btns .graph-btn { padding: 9px 12px; background: #e0e7ff; border-color: #c7d2fe; }
+.vent-btns .vent-lock { margin-top: 0; }
+.tile.has-ctl .zoom { display: none; }
+/* 그래프 안내는 색 설명 줄의 오른쪽 끝 */
+.legend-tip { margin: 0 0 0 auto; }
+
+/* 상태 글자(쾌적해요 · 공기 좋아요 …): 배치 · 크기는 그대로, 글자색만 상태 색으로 */
+.t-state.ok { color: #15803d; }
+.t-state.warn { color: #c2410c; }
+
+/* ── 화면이 좁거나(브라우저 확대 125% 등) 낮을 때 ── */
+.title, .sub, .live, .clock, .who, .role, .topbar .btn, .legend span, .legend-tip { white-space: nowrap; }
+#live-text { overflow: hidden; text-overflow: ellipsis; }
+/* 칸이 들어갈 자리가 모자라면 겹치지 말고 방 영역 안에서만 스크롤 (평소 크기에서는 스크롤 없음) */
+.rooms { grid-template-rows: repeat(var(--rows, 3), minmax(190px, 1fr)); overflow-y: auto; padding-right: 2px; }
+.room { overflow: hidden; }
+@media (max-width: 1600px) {
+  .title { font-size: 19px; } .logo { font-size: 26px; }
+  #live-text { max-width: 240px; } .clock { font-size: 15px; }
+  .topbar .btn { font-size: 13px; padding: 6px 10px; }
+  .legend { font-size: 13px; gap: 12px; } .legend-tip { font-size: 13px; padding: 5px 12px; }
+  .sum .val { font-size: 24px; } .sum .ico { width: 36px; height: 36px; font-size: 20px; }
+  .t-val { font-size: 24px; } .t-name { font-size: 14px; } .t-state { font-size: 12px; }
+  .room { grid-template-columns: 104px minmax(0, 1fr); } .room-name { font-size: 18px; }
+}
+@media (max-width: 1350px) { #live-text { display: none; } .clock { display: none; } }
+
+/* 확대(110~125%)해도 오른쪽 경보 기록 패널을 숨기지 않고 좁혀서 유지. 아주 좁은 화면에서만 숨김 */
+@media (max-width: 1250px) {
+  .main { grid-template-columns: minmax(0, 1fr) 270px; }
+  .side { display: flex; }
+  .tab { font-size: 12px; padding: 11px 2px; }
+  .li-title { font-size: 14px; } .li-msg, .a-grid { font-size: 12px; }
+}
+@media (max-width: 950px) { .main { grid-template-columns: 1fr; } .side { display: none; } }
+/* 환기장치 버튼: 좁아져도 글자가 세로로 쪼개지지 않게 */
+.vent-btns .btn { white-space: nowrap; min-width: 0; }
+@media (max-width: 1600px) { .vent-btns { gap: 4px; } .vent-btns .btn { padding: 7px 6px; font-size: 14px; } .vent-btns .graph-btn { padding: 7px 8px; } }
+/* 100% 화면에서는 스크롤 없이 방 3줄이 다 들어가게 (칸 최소 높이를 낮추고, 게이지가 줄어들어 맞춘다) */
+.rooms { grid-template-rows: repeat(var(--rows, 3), minmax(150px, 1fr)); }
+.vent-btns .btn { padding: 8px 6px; font-size: 15px; }
+
+/* 배경 그래프를 더 진하게 */
+.t-bg { opacity: .38; }
+.tile.warn .t-bg { opacity: .45; }
+
+/* ── 위험(경보)인 칸은 칸 전체를 빨갛게 칠하고 글씨는 흰색 — 가장 눈에 띄어야 하니까 ── */
+.tile.bad { background: linear-gradient(160deg, #ef4444, #b91c1c) !important; border-color: #7f1d1d !important; color: #fff; }
+.tile.bad .t-name, .tile.bad .t-val, .tile.bad .t-val .u, .tile.bad .t-val .s, .tile.bad .t-foot, .tile.bad .st-word { color: #fff !important; }
+.tile.bad .t-val { background: none; padding: 0; }
+.tile.bad .t-state.bad { background: #fff; color: #b91c1c; }
+.tile.bad .dial .track { stroke: rgba(255,255,255,.3); }
+.tile.bad .dial .zone { stroke: rgba(255,255,255,.55); }
+.tile.bad .dial .fill { stroke: #fff !important; }
+.tile.bad .t-bg { opacity: .5; }
+.tile.bad .zoom { background: #fff; color: #b91c1c; }
+
+/* 경보 · 주의 상태 글자(과부하!, 너무 더워요! …)를 숫자처럼 크게 */
+.tile.bad .t-state { font-size: 18px; font-weight: 900; padding: 4px 14px; letter-spacing: -0.02em; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.tile.warn .t-state { font-size: 15px; font-weight: 800; }
+.tile.suspect .t-sus { font-size: 15px; }
+/* 경보 팝업 글자도 한 단계 크게 */
+.alarm-where { font-size: 21px; } .alarm-msg { font-size: 19px; font-weight: 600; color: var(--ink); }
+
+/* 경보 중인 방 카드: 테두리를 더 굵게 */
+.room.is-alarm { border: 4px solid var(--bad); }
+@keyframes roomflash { 50% { box-shadow: 0 0 0 7px rgba(220,38,38,.2); } }
+/* 경보 팝업: 경보 이유(측정값 · 기준) 줄을 빨간 강조 상자로 */
+.alarm-msg { color: #b91c1c; font-weight: 800; background: #fef2f2; border: 2px solid #fecaca; border-radius: 12px; padding: 10px 14px; margin-top: 10px; }
+/* 한국어 줄바꿈: 단어 중간("이/상")에서 끊지 않고 띄어쓰기 기준으로, 여러 줄이면 줄 길이를 고르게 */
+body { word-break: keep-all; overflow-wrap: break-word; }
+dialog.alarm { width: min(580px, 94vw); }
+.alarm-title, .alarm-where, .alarm-msg, .alarm-meta, .alarm-more, .li-msg { text-wrap: balance; }
+
+/* ── 상단 바 가독성: 계정 묶음 · 토픽/학번 · 로그아웃 ── */
+.topbar .sub { color: #ffffff; font-size: 14px; font-weight: 600; background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.22); border-radius: 999px; padding: 2px 10px; display: inline-block; margin-top: 3px;
+  font-family: ui-monospace, Consolas, "Malgun Gothic", monospace; }
+.topbar .who { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 4px 14px 4px 4px; }
+.topbar .who #who-name { color: #fff; font-size: 16px; font-weight: 800; }
+.topbar .role { font-size: 14px; padding: 5px 12px; }
+.topbar #logout { background: #ffffff; color: var(--navy); border-color: #ffffff; font-weight: 800; }
+.topbar #logout:hover { background: #e2e8f0; }
+.vent-lock { white-space: nowrap; font-size: 14px; font-weight: 700; padding: 8px 6px; }
+
+/* viewer 의 잠긴 버튼 + 권한 없음 팝업 */
+.vent-btns .btn.locked { background: #f1f5f9; color: #64748b; border: 1.5px dashed #94a3b8; }
+.vent-btns .btn.locked:hover { background: #e2e8f0; color: #334155; }
+dialog.deny { border: none; border-radius: 22px; padding: 26px 30px 22px; width: min(520px, 94vw); text-align: center;
+  border-top: 10px solid #475569; box-shadow: 0 30px 90px rgba(15,23,42,.45); }
+dialog.deny[open] { animation: pop .3s cubic-bezier(.2,1.4,.4,1); }
+dialog.deny::backdrop { background: rgba(15,23,42,.5); }
+.deny-icon { font-size: 56px; }
+.deny-title { font-size: 28px; font-weight: 900; color: #334155; margin-top: 4px; }
+.deny-msg { font-size: 17px; color: var(--ink); margin: 10px 0; line-height: 1.6; text-wrap: balance; }
+.deny-meta { font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: #b91c1c; background: #fef2f2;
+  border: 1px solid #fecaca; border-radius: 10px; padding: 8px 10px; margin-bottom: 16px; word-break: break-all; }
+/* 잠긴 버튼: 글자는 "켜기 · 끄기" 그대로, 자물쇠는 모서리 배지로 (좁은 칸에서도 잘리지 않게) */
+.vent-btns .btn.locked { overflow: visible; }
+.vent-btns .btn.locked::after { content: "🔒"; position: absolute; top: -8px; right: -6px; font-size: 13px;
+  background: #fff; border-radius: 50%; width: 20px; height: 20px; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+/* 잠긴 버튼은 회색 점선만으로 표시 (좁은 칸에서 글자가 가려지지 않게 자물쇠 배지는 뺌) */
+.vent-btns .btn.locked::after { display: none; }
