@@ -254,6 +254,24 @@ class RestartTest(unittest.TestCase):
         self.send(app2, 1010, "env", "env-01", 1, {"temperature": 34, "humidity": 40})  # 이미 저장된 seq → 중복
         self.assertEqual(app2.stats["duplicate"], 1)
 
+    def test_app_restart_old_episode_does_not_swallow_new_alert(self):
+        self.send(self.eng, 1000, "power", "power-01", 1, {"power": 900, "energy": 1})
+        for i in range(2, 102):                                  # 1002초에 끝나고 200초 동안 정상
+            self.send(self.eng, 1000 + i * 2, "power", "power-01", i, {"power": 300, "energy": 1})
+        self.eng._flush()
+        self.assertEqual(self.eng.stats["alerts"], 1)
+        app2 = Engine(self.store, _Sink())                       # 앱 재시작 (마지막 값 1202초)
+        self.send(app2, 1230, "power", "power-01", 102, {"power": 900, "energy": 1})
+        self.assertEqual(app2.stats.get("alerts", 0), 1)          # 끝난 지 228초 → 새 구간 = 새 경보
+
+    def test_app_restart_keeps_merge_window(self):
+        self.send(self.eng, 1000, "power", "power-01", 1, {"power": 900, "energy": 1})
+        self.send(self.eng, 1010, "power", "power-01", 2, {"power": 300, "energy": 1})   # 1010초에 끝남
+        self.eng._flush()
+        app2 = Engine(self.store, _Sink())
+        self.send(app2, 1040, "power", "power-01", 3, {"power": 900, "energy": 1})
+        self.assertEqual(app2.stats.get("alerts", 0), 0)          # 끝난 지 30초 → 같은 구간 (병합)
+
     def test_app_restart_resumes_open_door(self):
         self.send(self.eng, 1000, "door", "door-01", 1, {"state": "open"})
         self.eng._flush()

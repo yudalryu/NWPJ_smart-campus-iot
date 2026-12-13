@@ -97,6 +97,12 @@ class Store:
             "ON r.device_id = x.device_id AND r.received_at = x.m").fetchall()
         return [(d, k, rm, ra, json.loads(dt)) for d, k, rm, ra, dt in rows]
 
+    def recent_readings(self, device_id, n=300):
+        """기기의 최근 값 n개, 최신순: [(received_at, data)] — 재시작 때 경보 구간이 실제로 끝난 시각을 찾는 데 쓴다"""
+        rows = self.w.execute("SELECT received_at, data FROM readings WHERE device_id = ? "
+                              "ORDER BY received_at DESC LIMIT ?", (device_id, n)).fetchall()
+        return [(ra, json.loads(dt)) for ra, dt in rows]
+
     def last_alerts(self):
         """(device_id, type) 별 마지막 경보: {(device_id, type): (started_at, created_at, room)}"""
         rows = self.w.execute("SELECT device_id, type, MAX(started_at), created_at, room FROM alerts GROUP BY device_id, type")
@@ -145,6 +151,13 @@ class Store:
         con = self._connect()
         try:
             return con.execute("SELECT 1 FROM readings WHERE device_id = ? LIMIT 1", (device_id,)).fetchone() is not None
+        finally:
+            con.close()
+
+    def count_alerts(self) -> int:
+        con = self._connect()
+        try:
+            return con.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
         finally:
             con.close()
 

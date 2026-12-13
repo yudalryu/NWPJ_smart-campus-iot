@@ -124,7 +124,7 @@ def meta(user: dict = Depends(auth.current_user)):
 @router.get("/overview")
 def overview(user: dict = Depends(auth.current_user)):
     return {"server_time": int(time.time() * 1000), "devices": engine.overview(),
-            "alerts": store.query_alerts(None, None, limit=30)}
+            "alerts": store.query_alerts(None, None, limit=30), "alert_total": store.count_alerts()}
 
 
 @router.get("/stats")

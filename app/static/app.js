@@ -119,6 +119,7 @@ async function syncOverview() {
   const known = new Set(S.alerts.map((a) => a.alert_id));
   for (const a of ov.alerts) if (!known.has(a.alert_id)) S.alerts.push(a);
   S.alerts.sort((a, b) => b.created_at - a.created_at);
+  if (typeof ov.alert_total === "number") S.alertTotal = ov.alert_total;   // 목록은 최근 30건만 받으므로 전체 건수는 따로
   renderAlerts();
   render();
 }
@@ -191,6 +192,7 @@ function scheduleRender() {           // 이벤트가 몰려도 0.3초에 한 �
 function onAlert(a) {
   if (S.alerts.some((x) => x.alert_id === a.alert_id)) return;
   S.alerts.unshift(a);
+  if (typeof S.alertTotal === "number") S.alertTotal += 1;
   S.newAlerts.add(a.alert_id);
   renderAlerts();
   showAlarm(a);
@@ -349,7 +351,7 @@ function renderSummary() {
     tile("ok", "✅", "정상 작동", `${c.online}<small>/ ${devs.length}대</small>`, "데이터가 잘 들어오는 기기"),
     tile(c.stale ? "warn" : "", "⏳", "소식 없음", `${c.stale}<small>대</small>`, "연결은 됐는데 30초 넘게 조용함"),
     tile(c.offline ? "off" : "", "🔌", "연결 끊김", `${c.offline}<small>대</small>`, "기기가 네트워크에서 떨어짐"),
-    tile(recent ? "bad" : "", "🚨", "경보", `${S.alerts.length}<small>건</small>`,
+    tile(recent ? "bad" : "", "🚨", "경보", `${alertTotal()}<small>건</small>`,
       last ? `최근: ${hms(last.created_at)} ${ALERT_KO[last.type] || last.type}` : "아직 경보 없음"),
   ].join("");
   if ($("summary").innerHTML !== html) $("summary").innerHTML = html;
@@ -412,7 +414,9 @@ function renderRooms() {
           : `<span class="t-state ${v.level}">${esc(v.state)}</span>`}`);
       set(t, "val", v.val);
       const h = heat(v);
+      // 정상인데 기준에 다가가는 중 = 노랑 (범례 "기준 가까움"), 주의·위험은 기존 주황→빨강
       t.parts.val.style.color = v.level === "off" || h === 0 ? ""
+        : v.level === "ok" ? "#ca8a04"
         : `hsl(${Math.round(40 * (1 - h))}, ${Math.round(45 + 40 * h)}%, ${Math.round(42 - 4 * h)}%)`;
       set(t, "rule", esc(v.rule || ""));
       set(t, "gauge", picture(d, v));
@@ -424,8 +428,7 @@ function renderRooms() {
       if (t.bg) drawSpark(t.bg, S.series.get(d.device_id) || [], v);          // 칸 배경에 실시간 그래프
       // 테두리 전체를 위험도 색으로 (평소엔 회색 얇게 → 기준에 가까울수록 굵고 진하게)
       // 주의 · 위험은 CSS 가 칸 전체 테두리를 굵게 칠한다. 정상인데 기준에 다가가는 중일 때만 여기서 서서히 물들인다
-      const border = v.level !== "ok" || susCls ? "" : h > 0
-        ? `hsl(${Math.round(40 * (1 - h))}, ${Math.round(60 + 30 * h)}%, ${Math.round(50 - 6 * h)}%)` : "";
+      const border = v.level !== "ok" || susCls ? "" : h > 0 ? "#eab308" : "";
       t.el.style.borderColor = border;
       t.el.style.borderWidth = border ? `${2 + Math.round(2 * h)}px` : "";
     }
@@ -457,7 +460,7 @@ function picture(d, v) {
   // 기준에 가까워질수록 채도 · 명도를 올린다: 평소엔 무채색, 기준 근처에서 주황, 넘으면 선명한 빨강
   const t = heat(v);
   // 범례와 같은 신호등 색: 평소 = 초록, 기준에 다가가면 주황 → 넘으면 빨강
-  const col = v.level === "off" ? "#cbd5e1" : t === 0 ? "#16a34a"
+  const col = v.level === "off" ? "#cbd5e1" : t === 0 ? "#16a34a" : v.level === "ok" ? "#eab308"
     : `hsl(${Math.round(38 * (1 - t))}, ${Math.round(80 + 10 * t)}%, ${Math.round(48 - 2 * t)}%)`;
   const arc = "M8,50 A42,42 0 0 1 92,50";
   return `<svg class="dial" viewBox="0 0 100 56" aria-hidden="true">
@@ -528,8 +531,10 @@ function alertActive(a) {
   return latest === a && !!d && d.type === ALERT_KIND[a.type] && view(d).level === "bad";
 }
 
+function alertTotal() { return Math.max(S.alertTotal || 0, S.alerts.length); }
+
 function renderAlerts() {
-  $("alert-count").textContent = S.alerts.length;
+  $("alert-count").textContent = alertTotal();
   const html = S.alerts.length ? S.alerts.slice(0, 50).map((a) => {
     const on = alertActive(a);
     return `<li class="alert ${S.newAlerts.has(a.alert_id) ? "new" : ""} ${on ? "" : "done"}">

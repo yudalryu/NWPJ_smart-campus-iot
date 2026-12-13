@@ -284,9 +284,25 @@ class Engine:
             if condition(kind, data):
                 self.alerts.active[key] = True
             else:
-                self.alerts.last_end[key] = t
+                # 구간이 끝난 시각 = 조건을 만족한 마지막 값 바로 다음 값의 시각.
+                # (예전에는 '마지막 값 시각'으로 적어서, 한참 전에 끝난 구간도 재시작 직후 60초 동안
+                #  새 경보를 '같은 구간'으로 합쳐 버렸다.)
+                end = self._episode_end(did, kind)
+                if end is not None:
+                    self.alerts.last_end[key] = end
         if last:
             log.info("경보 상태 복원: 기기 %d대, 열린 문 %d개", len(last), len(self.alerts.door_open))
+
+    def _episode_end(self, did, kind):
+        """최근 값들 중 조건을 만족한 마지막 값을 찾고, 그 다음 값의 수신 시각(초)을 돌려준다. 못 찾으면 None
+        (최근 300개 안에 없으면 구간은 이미 오래전에 끝났으므로 병합 규칙과 상관없다)."""
+        from alerts import condition
+        newer = None
+        for received_at, data in self.store.recent_readings(did):
+            if condition(kind, data):
+                return None if newer is None else newer / 1000
+            newer = received_at
+        return None
 
     def _tick(self, t):
         for did, d in self.alerts.door_open.items():     # 복원한 문은 방 이름을 모를 수 있다 → 등록된 기기에서 채움

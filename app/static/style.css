@@ -465,3 +465,9 @@ dialog.deny::backdrop { background: rgba(15,23,42,.5); }
 .t-val, .t-head { position: relative; z-index: 1; }
 .tile.warn .t-gauge, .tile.bad .t-gauge { transform: scale(1.3); }
 @media (prefers-reduced-motion: reduce) { .t-gauge { transition: none; } }
+
+/* 정상이지만 경보 기준의 75% 를 넘음 = 노랑 (주의 주황과 구분) */
+.lv.near { background: #eab308; }
+
+/* 방 상태 배지(소식없음 N대)가 왼쪽 칸(130px) 안에 들어가게 */
+.room-flag.long { font-size: 12px; letter-spacing: -.04em; padding: 4px 7px; }
