@@ -16,8 +16,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+os.environ.setdefault("MQTT_TOPIC_PREFIX", "inu/stest")
 
 from alerts import AlertEngine, condition  # noqa: E402
+from engine import Engine  # noqa: E402
 from state import Device  # noqa: E402
 from store import Store  # noqa: E402
 from validate import check_data, parse  # noqa: E402
@@ -166,21 +168,133 @@ class StoreTest(unittest.TestCase):
         self.dir.cleanup()
 
     def test_duplicate_seq_ignored_and_paging(self):
-        rows = [("co2-01", s, s, 1000 + s, json.dumps({"co2": s})) for s in range(1, 26)]
-        self.store.insert_readings(rows + [("co2-01", 3, 3, 9999, json.dumps({"co2": -1}))])   # seq 3 중복
+        rows = [("co2-01", 0, s, s, 1000 + s, "co2", "r", json.dumps({"co2": s})) for s in range(1, 26)]
+        self.store.insert_readings(rows + [("co2-01", 0, 3, 3, 9999, "co2", "r", json.dumps({"co2": -1}))])   # seq 3 중복
         seen, cursor = [], None
         while True:
-            items, cursor = self.store.query_readings("co2-01", None, None, 10, cursor and int(cursor))
+            items, cursor = self.store.query_readings("co2-01", None, None, 10, cursor and Store.parse_cursor(cursor))
             seen += [i["seq"] for i in items]
             if not cursor:
                 break
         self.assertEqual(seen, list(range(1, 26)))                  # 빠짐 · 중복 없이 오름차순
-        self.assertEqual(self.store.query_readings("co2-01", None, None, 5, 2)[0][0]["data"], {"co2": 3})  # 처음 값 유지
+        self.assertEqual(self.store.query_readings("co2-01", None, None, 5, (0, 2))[0][0]["data"], {"co2": 3})  # 처음 값 유지
 
     def test_time_filter_uses_received_at(self):
-        self.store.insert_readings([("env-01", 1, 5, 1000, "{}"), ("env-01", 2, 6, 2000, "{}")])
+        self.store.insert_readings([("env-01", 0, 1, 5, 1000, "env", "r", "{}"), ("env-01", 0, 2, 6, 2000, "env", "r", "{}")])
         items, _ = self.store.query_readings("env-01", 1500, None, 100, None)
         self.assertEqual([i["seq"] for i in items], [2])
+
+
+
+class _Sink:
+    """SSE 대신 쓰는 빈 출력 (테스트에서는 브라우저가 없다)."""
+    clients = ()
+
+    def publish(self, event, data):
+        pass
+
+
+class RestartTest(unittest.TestCase):
+    """시연 중 '변형 문제'로 나올 수 있는 재시작 상황.
+    - 시뮬레이터 재시작: seq 가 1부터 다시 시작 → 중복으로 버리면 안 된다
+    - 앱 재시작: 메모리의 경보 구간 · 문 열림 시각을 DB 에서 되살려야 한다"""
+
+    P = "inu/stest"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.store = Store(self.path)
+        self.eng = Engine(self.store, _Sink())
+
+    def tearDown(self):
+        self.store.w.close()
+        self.dir.cleanup()
+
+    def send(self, eng, t, kind, did, seq, data, room="lab"):
+        eng._handle(t, f"{self.P}/{room}/{kind}/{did}", msg(data, seq=seq, device_id=did, ts=int(t * 1000)).encode())
+
+    def count(self, did):
+        return self.store.w.execute("SELECT COUNT(*) FROM readings WHERE device_id = ?", (did,)).fetchone()[0]
+
+    def test_simulator_restart_seq_from_one(self):
+        for s in range(1, 101):
+            self.send(self.eng, 1000 + s, "co2", "co2-01", s, {"co2": 800})
+        for s in range(1, 11):                                   # 재시작 → seq 1 부터
+            self.send(self.eng, 2000 + s, "co2", "co2-01", s, {"co2": 900})
+        self.send(self.eng, 2011, "co2", "co2-01", 10, {"co2": 900})   # 재시작 뒤의 진짜 중복은 여전히 버림
+        self.eng._flush()
+        self.assertEqual(self.count("co2-01"), 110)
+        self.assertEqual(self.eng.stats["seq_resets"], 1)
+        self.assertEqual(self.eng.stats["duplicate"], 1)
+        # 커서로 끝까지 읽으면 재시작 전 100건 → 재시작 뒤 10건 순서로 빠짐없이 나온다
+        got, cur = [], None
+        while True:
+            items, cur = self.store.query_readings("co2-01", None, None, 30, cur and Store.parse_cursor(cur))
+            got += [i["data"]["co2"] for i in items]
+            if not cur:
+                break
+        self.assertEqual(got, [800] * 100 + [900] * 10)
+
+    def test_dup_fault_is_not_restart(self):
+        for s in range(1, 51):
+            self.send(self.eng, 1000 + s, "env", "env-01", s, {"temperature": 22, "humidity": 40})
+            self.send(self.eng, 1000 + s, "env", "env-01", s, {"temperature": 22, "humidity": 40})
+        self.eng._flush()
+        self.assertEqual(self.count("env-01"), 50)
+        self.assertEqual(self.eng.stats.get("seq_resets", 0), 0)
+
+    def test_app_restart_keeps_active_episode(self):
+        self.send(self.eng, 1000, "env", "env-01", 1, {"temperature": 33, "humidity": 40})
+        self.eng._flush()
+        self.assertEqual(self.eng.stats["alerts"], 1)
+        app2 = Engine(self.store, _Sink())                       # 앱 재시작
+        self.send(app2, 1005, "env", "env-01", 2, {"temperature": 34, "humidity": 40})
+        self.assertEqual(app2.stats.get("alerts", 0), 0)          # 같은 구간 → 새 경보 없음
+        self.send(app2, 1010, "env", "env-01", 1, {"temperature": 34, "humidity": 40})  # 이미 저장된 seq → 중복
+        self.assertEqual(app2.stats["duplicate"], 1)
+
+    def test_app_restart_resumes_open_door(self):
+        self.send(self.eng, 1000, "door", "door-01", 1, {"state": "open"})
+        self.eng._flush()
+        app2 = Engine(self.store, _Sink())                       # 문이 열린 채로 앱 재시작
+        app2._tick(1119)
+        self.assertEqual(app2.stats.get("alerts", 0), 0)
+        app2._tick(1120)                                          # 메시지가 다시 안 와도 120초에 경보
+        self.assertEqual(app2.stats["alerts"], 1)
+        app3 = Engine(self.store, _Sink())                       # 경보 뒤 또 재시작해도 중복 경보 없음
+        app3._tick(1300)
+        self.assertEqual(app3.stats.get("alerts", 0), 0)
+
+class SuspectTest(RestartTest):
+    """계약 경보는 아니지만 시연 중 고장(stuck · skew · clash)을 알아보기 위한 '의심 증상'."""
+
+    def test_stuck_values(self):
+        for i in range(1, 12):                                    # 같은 값 11번, 5초 간격 = 50초
+            self.send(self.eng, 1000 + i * 5, "env", "env-01", i, {"temperature": 22.5, "humidity": 41})
+        dev = self.eng.registry.get("env-01")
+        self.assertIn("stuck", self.eng.suspects(dev, 1060))
+        self.assertEqual(self.eng.stats.get("alerts", 0), 0)    # 경보는 내지 않는다 (오경보 방지)
+        self.send(self.eng, 1065, "env", "env-01", 12, {"temperature": 22.6, "humidity": 41})
+        self.assertNotIn("stuck", self.eng.suspects(dev, 1065))
+
+    def test_occupancy_same_count_is_normal(self):
+        for i in range(1, 20):                                    # 빈 방의 0명은 계속 같아도 정상
+            self.send(self.eng, 1000 + i * 10, "occupancy", "occupancy-01", i, {"count": 0, "capacity": 30})
+        self.assertEqual(self.eng.suspects(self.eng.registry.get("occupancy-01"), 1200), [])
+
+    def test_clock_skew(self):
+        m = json.loads(msg({"co2": 900}, seq=1, device_id="co2-01"))
+        m["ts"] = 1_000_000 + 3_600_000                           # 기기 시계가 1시간 빠름
+        self.eng._handle(1000.0, f"{self.P}/lab/co2/co2-01", json.dumps(m).encode())
+        self.assertIn("skew", self.eng.suspects(self.eng.registry.get("co2-01"), 1000))
+
+    def test_flapping_connection(self):
+        for i in range(3):
+            self.eng._handle(1000 + i * 20, f"{self.P}/lab/env/env-02/status", b"offline")
+            self.eng._handle(1005 + i * 20, f"{self.P}/lab/env/env-02/status", b"online")
+        self.assertIn("flapping", self.eng.suspects(self.eng.registry.get("env-02"), 1050))
+        self.assertNotIn("flapping", self.eng.suspects(self.eng.registry.get("env-02"), 1300))
 
 
 if __name__ == "__main__":

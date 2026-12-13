@@ -47,7 +47,7 @@ def readings(device_id: str = Query(..., min_length=1),
     after = None
     if cursor:
         try:
-            after = int(cursor)
+            after = store.parse_cursor(cursor)
         except ValueError:
             raise HTTPException(status_code=422, detail="invalid cursor")
     if engine.get_device(device_id) is None and not store.device_exists(device_id):

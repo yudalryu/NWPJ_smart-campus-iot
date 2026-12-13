@@ -25,6 +25,14 @@ log = logging.getLogger("engine")
 FLUSH_S = 0.2       # 저장 묶음 주기 — burst(10배) 때도 커밋 횟수를 일정하게
 TICK_S = 0.5        # stale 판정 · 문 열림 시간 점검 주기
 IMU_SSE_EVERY_S = 1.0   # imu 는 초당 5건이라 화면용 SSE 는 기기당 1초에 1건만
+# 기기가 재시작하면 seq 가 1부터 다시 시작한다 (시뮬레이터 device.py: self.seq = 0).
+# 이걸 중복으로 버리면 재시작 뒤 데이터가 전부 사라지므로, seq 가 크게 거꾸로 가면 "새 epoch" 로 본다.
+SEQ_RESET_GAP = 30
+# 의심 증상 (계약 경보가 아니다 — 오경보 감점을 피하려고 /alerts 에는 넣지 않고 화면에만 표시)
+STUCK_KINDS = {"env", "co2", "imu", "power"}   # 잡음이 있어 값이 그대로 반복되면 이상한 센서들
+STUCK_MIN_MSGS, STUCK_MIN_S = 10, 30.0          # 같은 data 가 10번 이상 · 30초 이상 이어지면 '값 고착'
+SKEW_MS = 30_000                                 # 기기 ts 와 서버 수신 시각이 30초 넘게 다르면 '시계 어긋남'
+FLAP_COUNT, FLAP_WINDOW_S = 3, 120.0             # 2분 안에 offline 이 3번 이상이면 '연결 불안정' (clash 등)
 
 
 def now_ms() -> int:
@@ -50,7 +58,10 @@ class Engine:
         self.lock = threading.RLock()
         self.registry = Registry()
         self.alerts = AlertEngine(self._emit_alert)
-        self.seen = store.load_seen()
+        loaded = store.load_seen()
+        self.epoch = {d: ep for d, (ep, _) in loaded.items()}
+        self.seen = {d: seqs for d, (_, seqs) in loaded.items()}
+        self.max_seq = {d: max(seqs) for d, seqs in self.seen.items() if seqs}
         self.pending: list[tuple] = []
         self.stats = Counter()
         self.invalid = Counter()          # 거른 이유별 개수
@@ -60,6 +71,7 @@ class Engine:
         self.last_status: dict[str, str] = {}
         self.imu_sse_at: dict[str, float] = {}
         self.started = time.time()
+        self._restore_alert_state()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="engine", daemon=True)
 
@@ -129,11 +141,20 @@ class Engine:
         seq = m["seq"]
         if isinstance(seq, float) and seq.is_integer():
             seq = int(seq)
+        mx = self.max_seq.get(did)
+        if mx is not None and (seq + SEQ_RESET_GAP < mx or (seq <= 2 and mx >= seq + 3)):
+            # seq 가 크게 거꾸로 갔다 = 기기(시뮬레이터)가 재시작했다 → 새 epoch 로 이어서 저장
+            self.epoch[did] = self.epoch.get(did, 0) + 1
+            self.seen[did] = set()
+            self.max_seq.pop(did, None)
+            self.stats["seq_resets"] += 1
+            log.warning("seq 재시작 감지 %s: %s → %s (epoch %d)", did, mx, seq, self.epoch[did])
         seen = self.seen.setdefault(did, set())
         if seq in seen:                               # dup 고장 · QoS 1 재전송
             self.stats["duplicate"] += 1
             return
         seen.add(seq)
+        self.max_seq[did] = max(seq, self.max_seq.get(did, seq))
 
         ms = int(t * 1000)
         room = m.get("room") if isinstance(m.get("room"), str) and m.get("room") else room_t
@@ -144,9 +165,11 @@ class Engine:
         dev.last_seq = seq
         dev.stored += 1
         ts = int(m["ts"]) if float(m["ts"]).is_integer() else m["ts"]
-        self.pending.append((did, seq, ts, ms, json.dumps(m["data"], separators=(",", ":"))))
+        self.pending.append((did, self.epoch.get(did, 0), seq, ts, ms, kind, room,
+                             json.dumps(m["data"], separators=(",", ":"))))
         self.stats["stored"] += 1
 
+        self._check_suspects(dev, kind, m["data"], ts, ms, t)
         self.alerts.on_reading(did, kind, room, m["data"], t)
         if kind == "vent":
             self._confirm_vent(did, m["data"])
@@ -156,7 +179,36 @@ class Engine:
                 return
             self.imu_sse_at[did] = t
         self.sse.publish("reading", {"device_id": did, "type": kind, "room": room, "seq": seq,
-                                     "ts": ts, "received_at": ms, "data": m["data"]})
+                                     "ts": ts, "received_at": ms, "data": m["data"],
+                                     "suspect": self.suspects(dev, t)})
+
+    def _check_suspects(self, dev, kind, data, ts, ms, t):
+        x = dev.extra
+        key = json.dumps(data, sort_keys=True)
+        if key == x.get("last_key"):
+            x["same_n"] = x.get("same_n", 0) + 1
+        else:
+            x["last_key"], x["same_n"], x["same_since"] = key, 0, t
+        was = "stuck" in x.get("flags", ())
+        stuck = kind in STUCK_KINDS and x["same_n"] >= STUCK_MIN_MSGS and t - x["same_since"] >= STUCK_MIN_S
+        x["skew_ms"] = ms - ts if isinstance(ts, (int, float)) else 0
+        flags = set()
+        if stuck:
+            flags.add("stuck")
+        if abs(x["skew_ms"]) > SKEW_MS:
+            flags.add("skew")
+        x["flags"] = flags
+        if stuck and not was:
+            self.stats["suspect_stuck"] += 1
+            log.warning("의심: %s 값이 %d번 · %.0f초째 똑같음 (센서 고착?)", dev.device_id, x["same_n"] + 1, t - x["same_since"])
+
+    def suspects(self, dev, t) -> list:
+        x = dev.extra
+        out = sorted(x.get("flags", ()))
+        offs = [o for o in x.get("offline_at", []) if t - o <= FLAP_WINDOW_S]
+        if len(offs) >= FLAP_COUNT:
+            out.append("flapping")
+        return out
 
     def _reject(self, reason):
         self.stats["invalid"] += 1
@@ -168,6 +220,9 @@ class Engine:
             return
         dev = self.registry.touch(did, kind, room_t)
         dev.status_msg = text
+        if text == "offline":
+            offs = [o for o in dev.extra.get("offline_at", []) if t - o <= FLAP_WINDOW_S] + [t]
+            dev.extra["offline_at"] = offs
         if text == "online":
             dev.online_since = int(t * 1000)
         self._publish_status(dev, int(t * 1000))
@@ -201,7 +256,42 @@ class Engine:
             log.exception("저장 실패 — 다음 주기에 다시 시도")
             self.pending = rows + self.pending
 
+    def _restore_alert_state(self):
+        """앱이 재시작돼도 경보 판정을 이어 간다 (메모리에만 있던 상태를 DB 로 다시 만든다).
+        - 진행 중이던 구간: 마지막 값이 아직 조건을 만족하고 그 구간 경보가 이미 있으면 '진행 중'으로 → 중복 경보 방지
+        - 끝난 구간: 끝난 시각을 마지막 값 시각으로 → 60초 병합 규칙 유지
+        - 문: 마지막 값이 open 이면 그 시각부터 120초를 이어서 잰다 (문은 바뀔 때만 보고하므로 기다리면 놓친다)"""
+        from alerts import ALERT_OF_KIND, DOOR_OPEN_LONG_S, condition
+        try:
+            last = self.store.latest_per_device()
+            fired = self.store.last_alerts()
+        except Exception:
+            log.exception("경보 상태 복원 실패 — 빈 상태로 시작")
+            return
+        for did, kind, room, received_at, data in last:
+            t = received_at / 1000
+            if kind == "door":
+                if data.get("state") == "open":
+                    prev = fired.get((did, "door_open_long"))
+                    done = prev is not None and prev[0] / 1000 >= t + DOOR_OPEN_LONG_S - 1
+                    self.alerts.door_open[did] = {"since": t, "fired": done, "room": room}
+                continue
+            atype = ALERT_OF_KIND.get(kind)
+            prev = fired.get((did, atype))
+            if atype is None or prev is None:
+                continue
+            key = (did, atype)
+            if condition(kind, data):
+                self.alerts.active[key] = True
+            else:
+                self.alerts.last_end[key] = t
+        if last:
+            log.info("경보 상태 복원: 기기 %d대, 열린 문 %d개", len(last), len(self.alerts.door_open))
+
     def _tick(self, t):
+        for did, d in self.alerts.door_open.items():     # 복원한 문은 방 이름을 모를 수 있다 → 등록된 기기에서 채움
+            if not d.get("room") and self.registry.get(did):
+                d["room"] = self.registry.get(did).room
         self.alerts.tick(t)
         ms = int(t * 1000)
         for dev in self.registry.devices.values():
@@ -241,7 +331,8 @@ class Engine:
             out = []
             for d in sorted(self.registry.devices.values(), key=lambda x: (x.room, x.device_id)):
                 item = d.to_api(ms)
-                item.update(data=d.last_data, seq=d.last_seq, stored=d.stored)
+                item.update(data=d.last_data, seq=d.last_seq, stored=d.stored, suspect=self.suspects(d, ms / 1000),
+                            skew_ms=d.extra.get("skew_ms", 0))
                 out.append(item)
             return out
 

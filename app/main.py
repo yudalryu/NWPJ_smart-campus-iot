@@ -35,9 +35,20 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Smart Campus IoT", lifespan=lifespan)
+
 app.include_router(health.router, prefix=API_PREFIX)
 app.include_router(api.router, prefix=API_PREFIX)
 
+class NoCacheStatic(StaticFiles):
+    """대시보드 파일은 브라우저가 예전 것을 기억하지 않게 한다 (고친 화면이 바로 보이도록).
+    API · SSE 응답에는 손대지 않는다 — 미들웨어로 감싸면 SSE 스트림까지 거쳐 지연이 생길 수 있다."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 if os.path.isdir(STATIC_DIR):
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    app.mount("/", NoCacheStatic(directory=STATIC_DIR, html=True), name="static")
