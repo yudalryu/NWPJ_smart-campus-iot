@@ -1,8 +1,121 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><title>Smart Campus IoT</title></head>
-<body style="font-family:system-ui;padding:40px">
-  <h1>Smart Campus IoT</h1>
-  <p>대시보드 준비 중입니다. API 문서: <a href="/docs">/docs</a></p>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>스마트 캠퍼스 관제실</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="app" class="app">
+  <!-- ── 상단 바 ── -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🏫</span>
+      <div>
+        <div class="title">스마트 캠퍼스 관제실</div>
+        <div class="sub" id="prefix-line">센서 · 경보 · 환기장치를 한눈에</div>
+      </div>
+    </div>
+    <div class="top-right">
+      <div id="live" class="live off"><span class="dot"></span><span id="live-text">연결 전</span></div>
+      <div class="clock" id="clock">--:--:--</div>
+      <button id="help" class="btn help-btn">❓ 사용 설명</button>
+      <button id="sound" class="icon-btn" title="경보 소리 켜기/끄기">🔔</button>
+      <div class="who" id="who" hidden><span id="who-role" class="role">-</span><span id="who-name">-</span></div>
+      <button id="logout" class="btn ghost" hidden>로그아웃</button>
+    </div>
+  </header>
+
+  <!-- ── 요약 ── -->
+  <section class="summary" id="summary"></section>
+  <div class="legend">
+    <span><i class="lv ok"></i>정상</span><span><i class="lv warn"></i>주의</span><span><i class="lv bad"></i>위험 · 경보</span>
+    <span><i class="lv off"></i>연결 끊김</span>
+  </div>
+
+  <!-- ── 본문: 방 + 옆 패널 ── -->
+  <main class="main">
+    <section id="rooms" class="rooms"></section>
+
+    <aside class="side">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="alerts">🚨 경보 기록 <b id="alert-count">0</b></button>
+        <button class="tab" data-tab="quality">🛡️ 데이터 검사</button>
+        <button class="tab" data-tab="cmds">🌀 명령 기록</button>
+      </nav>
+      <div class="tab-body">
+        <ol id="tab-alerts" class="list"></ol>
+        <div id="tab-quality" class="quality" hidden></div>
+        <ol id="tab-cmds" class="list" hidden></ol>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- ── 로그인 팝업 ── -->
+<div id="login" class="overlay">
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="login-logo">🏫</div>
+    <h1>스마트 캠퍼스 관제실</h1>
+    <p class="login-desc">교실의 온도 · 공기 · 사람 수를 실시간으로 보고<br>위험하면 바로 알려 주는 화면입니다.</p>
+    <input id="login-user" name="username" placeholder="아이디" required autocomplete="username">
+    <input id="login-pw" name="password" type="password" placeholder="비밀번호" required autocomplete="current-password">
+    <button type="submit" class="btn primary big">로그인</button>
+    <p id="login-error" class="login-error" role="alert"></p>
+    <div class="login-roles">
+      <div><b>👑 manager</b> 보기 + 환기장치 조작</div>
+      <div><b>👀 viewer</b> 보기만 가능</div>
+    </div>
+  </form>
+</div>
+
+<!-- ── 경보 팝업 ── -->
+<dialog id="alarm" class="alarm">
+  <div class="alarm-icon">🚨</div>
+  <div class="alarm-title" id="alarm-title">경보 발생!</div>
+  <div class="alarm-where" id="alarm-where">-</div>
+  <div class="alarm-msg" id="alarm-msg">-</div>
+  <div class="alarm-meta" id="alarm-meta">-</div>
+  <div class="alarm-more" id="alarm-more" hidden></div>
+  <button class="btn danger big" id="alarm-ok">확인했어요</button>
+</dialog>
+
+<!-- ── 기기 상세 ── -->
+<dialog id="detail" class="detail">
+  <div class="detail-head">
+    <div>
+      <div class="detail-title" id="detail-title">-</div>
+      <div class="detail-sub" id="detail-sub">-</div>
+    </div>
+    <button class="btn" id="detail-close">닫기 ✕</button>
+  </div>
+  <canvas id="detail-chart"></canvas>
+  <table class="detail-table">
+    <thead><tr><th>순번(seq)</th><th>받은 시각</th><th>기기 시계 차이</th><th>값</th></tr></thead>
+    <tbody id="detail-rows"></tbody>
+  </table>
+</dialog>
+
+<!-- ── 사용 설명 ── -->
+<dialog id="guide" class="guide">
+  <div class="guide-head"><h2>❓ 이 화면 사용법</h2><button class="btn" id="guide-close">닫기 ✕</button></div>
+  <div class="guide-grid">
+    <div class="g-item"><div class="g-ico">🏫</div><div><b>방마다 한 줄</b><p>한 줄이 교실 하나예요. 칸 하나가 센서 하나입니다.</p></div></div>
+    <div class="g-item"><div class="g-ico"><span class="lv ok"></span><span class="lv warn"></span><span class="lv bad"></span></div>
+      <div><b>색 = 신호등</b><p>평소엔 흰색. <span class="t-warn">주황</span>은 주의, <span class="t-bad">빨강</span>은 위험이에요. 빨간 칸만 보면 됩니다.</p></div></div>
+    <div class="g-item"><div class="g-ico">📏</div><div><b>막대와 빨간 눈금</b><p>막대가 빨간 눈금을 넘으면 경보가 울려요. (예: CO2 2500ppm)</p></div></div>
+    <div class="g-item"><div class="g-ico">👆</div><div><b>칸을 누르면</b><p>최근 10분 그래프와 받은 기록이 크게 열려요.</p></div></div>
+    <div class="g-item"><div class="g-ico">🌀</div><div><b>환기장치</b><p>관리자는 <b>켜기 / 끄기</b> 버튼으로 조작해요. 켜지면 팬이 돌아갑니다.</p></div></div>
+    <div class="g-item"><div class="g-ico">🚨</div><div><b>경보 팝업</b><p>위험한 값이 들어오면 화면 가운데에 팝업과 소리로 알려요. (🔔로 소리 끄기)</p></div></div>
+    <div class="g-item"><div class="g-ico">⏳</div><div><b>소식 없음 / 연결 끊김</b><p>30초 넘게 데이터가 없으면 '소식 없음', 기기가 떨어지면 '연결 끊김'이에요.</p></div></div>
+    <div class="g-item"><div class="g-ico">📋</div><div><b>오른쪽 탭</b><p>경보 기록 · 데이터 검사(버린 메시지) · 명령 기록을 볼 수 있어요.</p></div></div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/app.js"></script>
 </body>
 </html>
